@@ -23,6 +23,27 @@ slice**, FP8 drafter experts, QSA index sharing. Counting decode: **75.9 tok/s**
 | chat | 39.2 | 55.0 | +40% |
 | 4-stream aggregate | 79.7 | 87.0 | +9% |
 
+**+ P1 confidence-stop + k=6 (2026-11-19, warm 2nd run, same suite):**
+
+| workload | run-1 (k=3) | + confidence-stop k=6 | delta |
+|---|---|---|---|
+| counting | 75.9 | **95.8** | **+26%** |
+| code | 73.2 | **79.5** | **+8.6%** |
+| prose | 44.1 | 38.4 | −13% (known recipe trade) |
+| reasoning | 105.4 | **123.6** | **+17%** |
+| chat | 55.0 | 49.2 | −10.5% (known recipe trade) |
+| 4-stream aggregate | 87.0 | 87.0 | flat (fallback depth 3 by design) |
+
+Gates: arithmetic PASS (non-stream + 3/3 stream), needle-in-haystack PASS at
+21,704 prompt tokens (validates the widened QSA ring under speculation).
+Early-stop mechanism confirmed live: per-position accepted-token counts decay
+797/465/303/170/153/144 (rounds terminate early on low-confidence traffic).
+Lossless: trimming only removes proposals; the target verifies every emitted
+token; trimmed placeholders roll back via the scheduler's output-derived
+rejection count. Prose/chat regressions are the recipe's documented trade
+(per-step confidence readback serializes draft steps; short rounds on
+low-acceptance text) — structured workloads, the ≥100 tok/s target, win big.
+
 ## Decomposition method
 
 Cycle time = acceptance ÷ tok/s. Acceptance on the counting case is 3.99
@@ -108,6 +129,26 @@ in spirit to the recipe's per-batch speculation settings (patch 0014).[1]
 **Evidence.** Suite `run1_draftfp8_indexshare` vs the int4-only stage: 74.2 →
 75.9 warm; conc4 83.2 vs 77.6 pre-sweep baseline (+7%).
 
+## Gain 4 — confidence-stop + k=6 (P1: +26% counting, +8.6% code, +17% reasoning)
+
+Port of recipe patch 0008 (upstream vllm#60068)[15], implemented 2026-11-19
+(`recipe/patches/P-10_port_confidence_stop.py`, 9 files, md5-verified baked).
+Mechanism: while ONE request decodes, draft up to k=6 but stop the round as
+soon as the drafter's top-1 probability drops below 0.7 (log-domain compare,
+first draft always kept); the verify step is trimmed to the drafts actually
+produced. At batch ≥2, fixed fallback depth 3 (no per-step readback — it does
+not pay off past one request). Why it wins: deterministic traffic (counting,
+code, structured reasoning) keeps confidence ≥0.7 for all 6 drafts → ~7
+tokens per verify cycle instead of ~4, and the skinny-GEMM row-fill enabler
+(0009) keeps 2..7-row verify GEMMs on SM121 plans; low-confidence traffic
+stops early instead of paying for 3 wasted drafts. Enabler 0007 widens the
+QSA raw-key ring 12→16 rows (cr=4, k=6, block 1568) so rejected draft rows
+never overwrite committed keys — needle @21.7k tokens passes. Sources:
+recipe PROVENANCE 0008/0007/0009[4], upstream PR #60068[15], #54912 (ring).
+Measured cost: prose −13%, chat −10.5% (per-step readback serialization +
+short rounds) — the same trade the recipe reports; kept because the target
+workloads (code/structured, ≥100 tok/s) gain 8.6–26% and quality is untouched.
+
 ## Enablers — bring-up surgery (0 direct tok/s, but nothing runs without them)
 
 All **original work** (ported where noted from the prod iter6d reference image),
@@ -173,10 +214,12 @@ draft-head levers act on.
 [1] https://github.com/salient-data/qwen38-next-dgx-recipe — salient-data Qwen3.8-Flash-Next DGX Spark recipe (14 patches, results, provenance)
 [2] https://github.com/tonyd2wild/Qwen3.8-Flash-Next-NVFP4-DGX-Spark — tonyd2wild original recipe + mtp_draft_vocab.py + bench harness
 [3] https://github.com/sovereignbrah/gb10-inference-wiki/blob/main/05-decode-optimization.md — gb10-inference-wiki decode optimization (GB10 ruler, Marlin efficiency, draft-head ladder)
+[4] https://forums.developer.nvidia.com/t/six-weeks-optimizing-qwen3-8-flash-next-on-one-dgx-spark/385463 — NVIDIA forum: six weeks optimizing Qwen3.8-Flash-Next on one DGX Spark
 [5] https://docs.vllm.ai/en/stable/features/speculative_decoding — vLLM speculative decoding docs
 [6] https://arxiv.org/abs/2403.10444 — Block verification for speculative decoding (lossless, >= standard)
 [7] https://arxiv.org/abs/2511.22972 — FLy: training-free lossy speculative verification
 [10] https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.8-Flash-Next.md — SGLang cookbook Qwen3.8-Flash-Next (sm120 GDN, mamba slots)
 [11] https://github.com/vllm-project/vllm/pull/35387 — vLLM #35387 MTP regression + cudagraph downgrade analysis
+[15] https://github.com/vllm-project/vllm/pull/60068 — vLLM #60068 adaptive drafter early-stop (confidence stop)
 [16] https://github.com/vllm-project/vllm/pull/59740 — vLLM #59740 FR-Spec context-aware sparse draft head
 [20] https://github.com/vllm-project/vllm/pull/59973 — vLLM #59973 NVFP4 draft lm_head

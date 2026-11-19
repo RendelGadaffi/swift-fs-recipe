@@ -17,7 +17,12 @@ hunks), `research/upstream-guard-specs.md` (guards + enablement sequence).
 
 ## Phase 1 — recipe levers (lossless, draft-side)
 
-- **0008 confidence-stop + k=6**[15] — P1. Portable near-verbatim: new
+- **0008 confidence-stop + k=6**[15] — **DONE 2026-11-19 (P-10), KEPT.**
+  Measured (warm 2nd run): counting 75.9→**95.8** (+26%), code 73.2→**79.5**
+  (+8.6%), reasoning 105.4→**123.6** (+17%), conc4 flat 87.0; prose −13% /
+  chat −10.5% (the recipe's documented trade). Gates: arithmetic + needle
+  @21.7k tokens PASS; early-stop confirmed via per-position acceptance decay.
+  Port was near-verbatim: new
   `v1/worker/gpu/spec_decode/confidence_stop.py`, hooks in `speculator.py
   sample_draft` (line ~444; `draft_token_confidence_probs` already tracked),
   propose loop, verify-trim, scheduler stats. Algorithm: keep drafting while
