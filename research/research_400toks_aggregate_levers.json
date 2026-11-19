@@ -1,0 +1,203 @@
+{
+  "task": "Reach ~400 tok/s aggregate multi-stream decode and fix multi-turn prefill waste for hybrid GDN+MoE (Swift-Qwen3.8-Flash-Next W4A16) in vLLM fork on one DGX Spark GB10 (273 GB/s, 121 GiB unified).",
+  "verdict": "400 tok/s aggregate is reachable at batch ~70-96 with MTP3 kept ON, bf16 GDN state, FP8 KV, and the conv-group prefix-cache fix; roofline gives 355 (B64) to 483 (B96) tok/s at measured-effective 220 GB/s. It requires ~4-6 tok/s per stream at that batch. Without MTP you need B~192-256. The flat batch scaling measured today (77.6 agg at 4 streams vs 74 single) is largely explained by MTP verification routing B x 4 tokens through 512 experts (expert-union weight reads grow ~4x faster than batch), plus PLE page-cache oversubscription (66+21+48=135 GiB > 121 GiB) - not necessarily a kernel bug.",
+  "target_feasibility": {
+    "aggregate_400": "Feasible: B=96, MTP3 accept 2.2, bf16 state, fp8 KV -> 483 tok/s roofline at 220 GB/s (599 at raw 273); derate 20-30% for scheduler/CPU/PLE overheads -> ~340-480. B=128 -> 592 roofline. Confidence: medium (calibrated roofline, not a benchmark).",
+    "per_stream_tradeoff": "400 aggregate at B=96 means ~4.2 tok/s/stream. If product needs >=10 tok/s/stream, max batch ~40 -> ~260 tok/s aggregate roofline; 400@10/stream is NOT reachable on this device for this model. Same pattern measured on Spark: Qwen3-Coder-30B 80.9 single -> 1078 gen tok/s @256 (4.2/stream); gpt-oss-120b 862.8 @256 (3.6/stream).",
+    "single_stream_100": "Borderline/low confidence. Best-case 74 tok/s is already near the bandwidth ceiling (model: ~8-11 GB read/step at B=1 with MTP3). 100 needs acceptance >=2.8-3 (try K=4-5 if acceptance holds), hot PLE cache, skewed routing; otherwise deeper weight quant or a second device."
+  },
+  "baseline_diagnosis": {
+    "calibration": "Roofline step_bytes(B) = nonexpert_weights + expert_weights x U(B x (1+K))/512 + B x state_rw + B x (1+K) x min(ctx,2048) x kv_bytes + indexer reads, at 220 GB/s effective. U(B)=512(1-(1-10/512)^B) uniform routing (conservative; measured Qwen routing is skewed -> smaller union -> better scaling). Predicts 75 tok/s at B=4 (measured 77.6) and 41 at B=1 (measured 27-40 real). Assumed split: 60 GiB experts / 6 GiB non-expert of 66 GiB; indexer 12 layers x 128-dim fp8 = 1.5 KB/token (unverified).",
+    "why_batch_scaling_is_flat_today": "With MTP K=3, verification routes 4B tokens/step: U(4)=39 experts at B=1 vs U(16)=137 at B=4 -> weight read/step nearly doubles while accepted tokens only x4. MTP gain dips to ~1.0-1.4x at B=10-32, then RISES to 1.8-2.3x at B>=64 once the expert union saturates (~92% at routed>=128). Do not judge MTP at B=8-32.",
+    "memory_pressure": "weights 66 + KV budget 21 + PLE page cache 48 = 135 GiB > 121 GiB pool. gpu-memory-utilization 0.9 reserves ~109 GiB, squeezing reclaimable PLE cache to ~12-34 GiB of 48 -> 25-50% NVMe miss rate. At 100 us/miss, 16 rows/token serialized adds 0.42-0.81 ms/token -> +40-78 ms/step at B=96 if the gather path is serial; ~1.3-2.4 ms if 32-way parallel. This can masquerade as 'batch does not scale'.",
+    "prefix_waste": "0% prefix hits because complete() requires ALL mamba groups and the dilated PLE short-conv group has supports_update_block_table=False. Every turn re-prefills 8k history: 4.3-4.8 s TTFT and ~27x more prefill work than the ~300 new tokens actually need."
+  },
+  "levers": [
+    {
+      "rank": 1,
+      "name": "Fix hybrid prefix caching: make the dilated short-conv group recoverable instead of vetoing all recovery units",
+      "covers": "task item 4 (multi-turn prefill waste)",
+      "expected_gain": "Multi-turn TTFT 4.3 s -> ~0.2 s (~25x); ~27x less prefill GPU work per turn; illustrative chat mix (300 new + 400 out, 8k history): 6.38 -> 1.34 GPU-s/turn = ~4.8x system capacity when combined with batch 32. Frees bandwidth for decode and removes 4.8 s decode-stall chunks. Prerequisite for stable high batch: on 2xSpark, raising seats 8->16 without headroom collapsed prefix hits 73%->11%.",
+      "actions": [
+        "Path A (closest to upstream precedent): exclude the conv group from the all-groups complete() requirement and reconstruct its state on resume by replaying the last (kernel-1) x dilation + 1 tokens through the conv (k=4, d<=5 -> <=16 tokens, exactly the FlashInfer ReplaySSM ring size; triton ReplaySSM has no 16-token cap). Upstream already does exclude-and-recompute for sliding-window KV layers ('rebuild after a prefix hit by recomputing the hit's last window'). Conv inputs for the tail tokens must be kept in a small per-request replay ring (KB-scale).",
+        "Path B: give the conv group a paged state pool with copy-based block-table updates (FlashInfer gdn_paged pattern: CSR page table, state written at page boundaries, gdn_prefix_materialize reconstructs a boundary state from a decode checkpoint ring). Conv state is KB-scale/layer, so copies are cheap; supports_update_block_table becomes true via copy, not remap.",
+        "Path C: host-side sidecar checkpoints - conv boundary states are tiny; store them in pinned CPU memory keyed by prefix hash, restore with async H2D on hit; GreedyDual-Size eviction already in the fork can manage them.",
+        "Keep GDN group on mamba_cache_mode=align; add --enable-mamba-shared-prefix-checkpoint + --prefix-match-unit 64 so hits land at the exact shared-prefix junction (upstream requires MTP/EAGLE on the mamba group, which this model has; no multi-module MTP).",
+        "Port upstream align-mode acceptance-aware boundary save (mamba_hybrid model state saves running state when spec-decode acceptance leaves the sequence non-block-aligned) so MTP3 and prefix hits coexist.",
+        "Reference implementation / fallback engine: SGLang MambaRadixCache for Qwen3-Next GDN - --mamba-radix-cache-strategy extra_buffer --page-size 64 gives branching-point caching + overlap scheduler + spec-decode compat (FLA backend, 2 extra ping-pong mamba slots/request). The fork-specific dilated conv still needs Path A/B/C there too."
+      ],
+      "evidence": [
+        "vLLM APC docs: align mode stores mamba state on block grid; shared-prefix junction checkpoint flag; ReplaySSM supports prefix caching + MTP3 (extracted).",
+        "vLLM docs: sliding-window layers kept out of prefix caching and rebuilt by recomputing trailing window after hit - direct precedent for excluding one group (search snippet).",
+        "FlashInfer release notes: gdn_paged paged GDN state + prefix materialize (search snippet).",
+        "SGLang Qwen3-Next docs: MambaRadixCache V1/V2 (extracted).",
+        "robertz.co 2xSpark concurrency test: prefix-hit collapse 73%->11% when seats doubled (search snippet)."
+      ],
+      "risks": "Replay ring must store conv INPUTS (hidden states), not tokens; if dilation > 5 the flashinfer 16-token ring is too small (use triton path or Path B/C). Correctness: verify resumed-state logits match full re-prefill before trusting hits.",
+      "confidence": "high that upstream patterns solve this class of problem; medium on fork port effort; gain estimate medium (workload-mix dependent)."
+    },
+    {
+      "rank": 2,
+      "name": "Scale max_num_seqs 10 -> 32 -> 64 -> 96 with scheduler tuning; size KV budget by hybrid math, not dense intuition",
+      "covers": "task item 1 (batch scaling, saturation, max_num_seqs, scheduler, KV budget)",
+      "expected_gain": "Roofline at 220 GB/s, ctx 8k, MTP3 accept 2.2, bf16 state, fp8 KV: B32 ~209, B64 ~355, B96 ~483, B128 ~592 tok/s aggregate. Without MTP: B64 ~198, B128 ~274, B256 ~390. MoE weight-read amortization is real but sublinear: expert union U(B) grows coupon-collector-style; measured Qwen3.5-35B routing: 64x batch gave only ~3x per-token traffic reduction. Saturation knee: union >90% at B~128 (no MTP) or routed tokens ~128 (B~32 with MTP3); past the knee aggregate grows ~linearly until state+KV traffic or CPU/scheduler caps. Measured on this chip: Qwen3-Coder-30B MoE plateaus gently past 128 (+7.5% 128->256) while dense 70B collapses (485->300) - hybrid+QSA (KV reads capped at 2048 tokens/query) should scale better than dense past the knee.",
+      "actions": [
+        "max_num_seqs: 32 immediately (fits today: 9.8 GiB KV+state at 8k), 64 next (19.5 GiB bf16 KV + fp32 state - tight, no prefix headroom), 96-128 only after levers 3+4 (fp8 KV + bf16 state: 15.2 / 20.2 GiB).",
+        "KV budget math: 24.6 KB/token bf16 (12 layers x 2 kv heads x 256 x 2 x 2B) + ~1.5 KB indexer (assumed) = 26.1 KB/token. 21 GiB = 864k tokens bf16 / 1.63M fp8. B32@8k=6.2 GiB KV; B64@8k=12.4; B96@8k=18.6; B32@32k=24.8 (needs fp8: 13.5). GDN state is per-SEQ not per-token: 108 MiB fp32 / 54 MiB bf16 each, allocated from the same hybrid KV pool. B64@32k does NOT fit 21 GiB even fp8 (30.4 GiB) - cap long contexts or add budget.",
+        "Do NOT raise kv-cache-memory-bytes to buy batch: it steals PLE page cache (lever 6). Shrink footprint instead (fp8 KV + bf16 state), then consider LOWERING budget to ~14-16g.",
+        "Scheduler: max_num_batched_tokens 8192 -> 2048-4096. A full 8192-token prefill chunk is a ~4.8 s step that stalls all co-batched decode; 2048 caps the stall at ~1.2 s. After lever 1, typical turn prefills are ~300 tokens (~0.18 s) and interference mostly vanishes. Limit concurrent partial prefills (upstream V1: max_num_partial_prefills / max_long_partial_prefills / long_prefill_token_threshold - parametric, verify flag presence in fork); keep decode-first scheduling; fcfs policy required by some prefix-aware scheduling features.",
+        "Verify mamba state slots scale with max_num_seqs (SGLang exposes this as --max-mamba-cache-size; extra_buffer strategy needs +2 ping-pong slots/request - budget analog in fork)."
+      ],
+      "evidence": [
+        "Calibrated roofline (this work, execute_code): reproduces measured 77.6 agg @4 streams within 3%.",
+        "arXiv 2608.13962: measured expert-union U(B) scaling, U(B)/B traffic law (snippet).",
+        "arXiv 2504.02263 MegaScale-Infer: MoE FFN util = (topk/E) x B/F; compute-saturation needs B>=156 on A100 for top-2/8 - at 512 experts/top-10 this box stays memory-bound to very large B (snippet).",
+        "arXiv 2411.11217 MoE-Lightning: FFN operational intensity rises with batch; MoE FFN latency flat across micro-batch sizes in decode (memory-bound) (snippet).",
+        "gpuwerk.com/docs/benchmarks: measured Spark concurrency curves, MoE plateau vs dense cliff, 50-80% of 273 GB/s realized (extracted).",
+        "robertz.co: 2xSpark 8->16 seats +25% aggregate, -34% per-stream (snippet)."
+      ],
+      "risks": "Per-stream speed drops ~linearly with batch (4-6 tok/s/stream at B96). Prefix eviction if KV/state headroom is thin (fix lever 1 first, then scale). CPU-side PLE gather and scheduler overhead may cap before the bandwidth roofline.",
+      "confidence": "medium-high on direction and sizing math; medium on absolute tok/s (roofline, uniform routing, assumed weight split)."
+    },
+    {
+      "rank": 3,
+      "name": "bf16/fp16 GDN recurrent state + packed/chunked recurrent decode (and chunked MTP verification scan)",
+      "covers": "task item 6 (GDN decode at batch, state bandwidth, fp16/bf16 options)",
+      "expected_gain": "State tax halves: 226.5 -> 113.2 MB read+write per token; per-seq memory 108 -> 54 MiB. State-only decode ceiling rises from ~971 to ~1943 tok/s at 220 GB/s. At B96 (MTP3, fp8 KV): 398 -> 439 tok/s bf16-state vs fp32; enables B96-128 inside 21 GiB. CRITICAL: MTP verification must advance GDN state with a CHUNKED scan (state read/written once per 4-token chunk, fla/FlashInfer chunk_gated_delta_rule semantics); a per-draft-token fused_recurrent loop multiplies state traffic x4 and drops B96 from 483 -> 361 tok/s. Packed batched decode (one kernel over all seqs per layer, fla fused_recurrent supports batch dim) avoids per-seq launch overhead (~36 layers x B launches).",
+      "actions": [
+        "Store GDN state bf16 (or fp16 + stochastic rounding), keep fp32 accumulation inside kernels; cast at kernel boundary (GDN-2 paper describes exactly this fp32-accum discipline).",
+        "Upstream flags to port/verify: --mamba-ssm-cache-dtype float16 --enable-mamba-cache-stochastic-rounding --mamba-cache-philox-rounds 5 (vLLM APC docs ship this exact combo for Nemotron-3.5-Lightning hybrid with MTP3 + prefix caching). SGLang equivalent: --mamba-ssm-dtype bfloat16 (default float32) for Qwen3-Next.",
+        "Kernel options with low-precision state support: FlashInfer chunk_gated_delta_rule (fp32 any IO; bf16/fp16/fp8-e4m3/e5m2 state with bf16 IO on DV-split schedule), cuDNN FROST GDN kernels (state fp32/bf16/fp16). Verify sm_121 support before relying: SM100 kernels do not all carry to GB10 (measured 2x swing from CUTLASS K=64 tile support on Nemotron-3-Super).",
+        "Audit fork's decode path: one batched recurrent kernel per layer over all running seqs; chunked (not per-token) state advance during MTP verification; conv state tiny - keep fp32, irrelevant to bandwidth."
+      ],
+      "evidence": [
+        "vLLM APC docs ReplaySSM example: fp16 ssm state + stochastic rounding + MTP3 + prefix caching (extracted).",
+        "SGLang Qwen3-Next docs: --mamba-ssm-dtype bfloat16 saves mamba cache (extracted).",
+        "FlashInfer docs: chunk_gated_delta_rule state dtypes incl. fp8 (snippet).",
+        "cuDNN LinearAttention docs: FROST GDN state fp32/bf16/fp16 (snippet).",
+        "arXiv 2605.22791 GDN-2: fp32 state across chunks, fp32 accumulators, cast at boundary (snippet).",
+        "State bytes computed from given dims: 36 x 48 x 128 x 128 x 4B = 108 MiB/seq (execute_code)."
+      ],
+      "risks": "Delta-rule erase+write accumulates rounding error; bf16 state may drift at 32k+ contexts - validate long-context eval vs fp32 before defaulting; stochastic rounding (philox) is the upstream mitigation. fp8 state exists but is bleeding-edge (DV-split schedule only) - not recommended first.",
+      "confidence": "high that bf16/fp16 state is supported upstream and in SGLang for this exact architecture family; medium on long-context quality; high on the chunked-vs-per-token scan arithmetic."
+    },
+    {
+      "rank": 4,
+      "name": "FP8 (e4m3) KV cache - double token capacity, halve attention read traffic",
+      "covers": "task item 2",
+      "expected_gain": "Capacity: 21 GiB holds 864k -> 1.63M tokens; unlocks B96@8k (15.2 GiB with bf16 state), B128@8k (20.2 GiB), B32@32k (15.2 GiB). Decode ITL slope drops to 54-80% of bf16 (measured upstream: Llama-3.1-8B 54%, gpt-oss-20b hybrid 71-80%). At B96 MTP3: 439 -> 483 tok/s in the roofline (KV reads are 4 queries x 2048-budget per seq). Accuracy: 1-2 points average on decode-heavy tasks uncalibrated; per-head scales + llm-compressor calibration recover more.",
+      "actions": [
+        "--kv-cache-dtype fp8 (e4m3); calibrate scales with llm-compressor on representative chat data; per-attention-head scales if backend supports.",
+        "head_dim=256 CAVEAT (this model): upstream measured ~1.6x TTFT regression at long context from two-level FP32 accumulation in FA3; decode ITL still improves. Acceptable BECAUSE lever 1 removes most prefill; if prefill latency matters, keep bf16 KV for prefill-heavy workloads or validate disabling two-level accumulation.",
+        "Hybrid caveat: skip quantization on small-window/sensitive layers (--kv-cache-dtype-skip-layers sliding_window upstream); here check whether the QSA indexer cache and any short-conv-adjacent KV should stay bf16. Indexer keys are likely already fp8 - verify.",
+        "Verify fork's hybrid KV coordinator + QSA attention backend actually support fp8 KV on sm_121 (FA3/FlashInfer/triton paths differ); contexts < ~7k see little ITL benefit (constant intercept overhead)."
+      ],
+      "evidence": [
+        "vllm.ai/blog/2026-04-22-fp8-kvcache (extracted): ITL slope 54%/71-80%, head_dim-256 prefill ~1.6x TTFT caveat, skip-layers flag (vllm#33695), per-head scales (vllm#30141/#30833), FA3 accumulation fix (flash-attention#104/#125), 1-2pt accuracy, calibration guidance, FlashInfer B200 validation.",
+        "vLLM quantized_kvcache docs: fp8_e4m3 CUDA 11.8+, per-tensor/per-head schemes (snippet)."
+      ],
+      "risks": "Uncalibrated scales can systematically degrade some backends (Kimi-K2.5/FlashMLA example); 128k NIAH showed FP8 accumulation collapse before the fix - ensure the fork carries fixed kernels. QSA sparse-indexer interaction with fp8 KV is fork-specific and unverified.",
+      "confidence": "high on upstream support and capacity math; medium on fork integration and on-quality for this model (needs eval)."
+    },
+    {
+      "rank": 5,
+      "name": "MTP under batch: keep K=3, fix the verification cost path, add dynamic-K only if measured TPOT regresses",
+      "covers": "task item 3",
+      "expected_gain": "Acceptance does NOT inherently collapse at batch>8 - draft quality is per-sequence; batched kernels only perturb numerics slightly (vLLM docs note batch-dependent logprobs). What changes is the cost/benefit: verification routes B x (K+1) tokens, so expert-union weight reads, state scan and PLE lookups scale with B x 4. Roofline MTP gain vs no-MTP: ~1.5x at B=1, dips to 1.04x at B=10 and 1.36x at B=32 (union-coverage tax), then rises to 1.79x at B=64 and 2.03x at B=96 (union saturated, extra accepted tokens nearly free on a bandwidth-bound box). vLLM docs rate native MTP 'medium to high gain' at high QPS. Keeping MTP is what makes 400 tok/s reachable at B~96 instead of B~256.",
+      "actions": [
+        "Keep num_speculative_tokens=3 at batch 64-96; do NOT disable MTP because B=8-32 benchmarks look bad - that dip is structural for 512-expert MoE and reverses at large batch.",
+        "Ensure chunked GDN state advance over the 4-token verification window (lever 3) - per-token scan costs 25% of aggregate at B96.",
+        "Ensure PLE lookups for draft tokens are batched/prefetched (lever 6) - 4x lookups per seq per step otherwise.",
+        "If measured TPOT regresses past some B, use dynamic speculative length (reduce K with concurrency) - mechanism documented in vLLM Ascend guide ('when BS x K goes beyond a critical batch size, speculative decoding can hurt TPOT'); upstream vLLM lists Dynamic Speculative Decoding for fluctuating QPS. On GB10 the critical point is much later than compute-bound GPUs because verification stays memory-bound.",
+        "Port align-mode acceptance-aware mamba boundary checkpoints (upstream mamba_hybrid saves state when acceptance leaves seq non-block-aligned) so MTP + prefix caching coexist; enable shared-prefix junction checkpoints for MTP siblings."
+      ],
+      "evidence": [
+        "vLLM speculative_decoding docs: MTP high gain low-QPS / medium-high gain high-QPS; dynamic SD; batch numerics note (snippet).",
+        "vLLM Ascend spec-decode guide: BS x K critical batch, dynamic K by concurrency (snippet; Ascend implementation, mechanism general).",
+        "vLLM mamba_hybrid API docs: MambaSpecDecodeGPUContext, num_accepted_tokens, align postprocess boundary save (snippet).",
+        "Roofline MTP-gain curve (this work, execute_code), calibrated to measured 77.6 @4 streams."
+      ],
+      "risks": "Acceptance 2.0-2.5 measured on real chat may differ under batch numerics; uniform-routing model may overstate the mid-batch dip (skewed routing shrinks the union). Multi-module MTP is excluded from upstream shared-prefix checkpointing - verify fork's MTP module count.",
+      "confidence": "medium for the gain curve (model-derived); high that acceptance is per-seq and that chunked scan + batched gather are the prerequisites."
+    },
+    {
+      "rank": 6,
+      "name": "PLE lookup-table serving: restore page-cache residency and batch/prefetch the gather",
+      "covers": "task item 5",
+      "expected_gain": "Removes a potential +40-78 ms/step serial tax at B96 (25-50% NVMe miss rate at ~100 us/miss, 16 rows/token). Healthy demand-paged PLE costs only x0.85-1.03 decode / x0.84-0.91 prefill (measured on this box, prior work). Bandwidth itself is trivial: 16 x 160B = 2.56 KB/token (245 KB/step at B96); the cost is random-access LATENCY and serialization, not bytes.",
+      "actions": [
+        "Fix the structural oversubscription: 66 (weights) + 21 (KV) + 48 (PLE cache) = 135 > 121 GiB. After levers 3+4, B96@8k needs only ~15.2 GiB KV+state -> lower kv-cache-memory-bytes to ~14-16g and gpu-memory-utilization 0.9 -> ~0.85, returning ~10-15 GiB to the PLE page cache. Confirm with /proc/vmstat pgmajfault and iostat during decode (research recommendation; not run here).",
+        "Batch the gather: collect all B x (K+1) tokens' row indices per step into one vectorized gather (CPU thread pool / io_uring depth>=64, or a single index_select into a pinned staging buffer + async copy). 32-way parallelism turns 78 ms into ~2.4 ms at 50% miss.",
+        "Prefetch: trigram keys are functions of already-known token ids - during prefill all keys are known ahead; during decode, MTP draft tokens' keys are known before verification. Issue WILLNEED/readahead for next-step rows overlapped with current GPU forward (LLM-in-a-flash windowing / Mixtral-offloading expert-prefetch precedent; parametric).",
+        "Pin the hot subset: trigram lookups are Zipf-distributed; keep top-frequency rows resident (mlock a hot shard or GPU-resident hot table, PowerInfer-style hot/cold split; parametric). Hugepages for the mmap region cut TLB miss cost on 47.7 GiB of random 160B rows.",
+        "Table is int8-packed [160, 320001536] (~47.7 GiB, matches on-box GGUF sibling dims); rows are 160B so 4K-page fault amplification is ~25x - another reason to batch reads and keep pages hot."
+      ],
+      "evidence": [
+        "Internal measured penalty bands (llm-serving-capacity-math skill, prior on-box work): lookup-table-on-SSD decode x0.85-1.03, prefill x0.84-0.91.",
+        "spark-serve-ops skill: PLE table dims [160, 320001536], VLLM_PLE_MMAP demand-paging precedent on this box.",
+        "Memory-pressure arithmetic (this work, execute_code): 135 > 121 GiB; util 0.9 reservation ~109 GiB.",
+        "MoE-Lightning CGOPipe (arXiv 2411.11217): pipelined prefetch of paged weights as published precedent for overlap (snippet)."
+      ],
+      "risks": "Diagnosis of the CURRENT gather path (serial vs batched, miss rate) is unverified - measure pgmajfault/iostat before investing. Lowering KV budget must not starve prefix retention (coordinate with lever 1 retention interval).",
+      "confidence": "high on the pressure arithmetic and latency math; medium on it being a dominant bottleneck today (the MTP-union effect alone explains the flat 4-stream scaling)."
+    }
+  ],
+  "budget_math": {
+    "kv_per_token": "12 attn layers x 2 (K+V) x 2 kv heads x 256 head_dim x 2B = 24,576 B = 24.6 KB bf16; + ~1.5 KB QSA indexer (ASSUMED 12 x 128-dim fp8) = 26.1 KB; fp8 KV = 13.8 KB/token",
+    "kv_budget_21gib": "864k tokens bf16 / 1.63M tokens fp8",
+    "gdn_state_per_seq": "36 x 48 x 128 x 128 x 4B = 108 MiB fp32, 54 MiB bf16 (per-seq, context-independent; conv state KB-scale extra)",
+    "state_rw_per_token": "226.5 MB fp32 / 113.2 MB bf16 -> state-only ceiling ~971 / ~1943 tok/s at 220 GB/s",
+    "fit_gib_kv_plus_state_vs_21gib": {
+      "B32_ctx8k": {"bf16kv_fp32st": 9.8, "fp8kv_bf16st": 5.1},
+      "B64_ctx8k": {"bf16kv_fp32st": 19.5, "fp8kv_bf16st": 10.1},
+      "B96_ctx8k": {"bf16kv_fp32st": "29.2 OVER", "fp8kv_bf16st": 15.2},
+      "B128_ctx8k": {"fp8kv_bf16st": 20.2},
+      "B32_ctx32k": {"fp8kv_bf16st": 15.2},
+      "B64_ctx32k": {"fp8kv_bf16st": "30.4 OVER"}
+    },
+    "roofline_agg_tok_s_at_220GBps_ctx8k": {
+      "noMTP_fp32state_bf16kv": {"B32": 154, "B64": 198, "B96": 237, "B128": 274, "B256": 390},
+      "MTP3_accept2.2_bf16state_fp8kv": {"B32": 209, "B64": 355, "B96": 483, "B128": 592, "B256": 895},
+      "MTP3_fp32state_bf16kv": {"B32": 191, "B64": 307, "B96": 398, "B128": 469},
+      "MTP3_per_token_state_scan_trap_bf16st_fp8kv": {"B32": 182, "B64": 284, "B96": 361}
+    },
+    "effective_bandwidth": "220 GB/s planning value: measured 73-87% of 273 on GB10 dense decode (gpuwerk); 50-80% band on MoE runs; raw-273 upper bounds: B64 440, B96 599, B128 734 (MTP3 bf16st fp8kv)"
+  },
+  "citations_verified_this_session": [
+    {"url": "https://docs.vllm.ai/en/stable/features/automatic_prefix_caching/", "supports": "hybrid mamba APC: align block-grid checkpoints, --enable-mamba-shared-prefix-checkpoint, --prefix-match-unit, ReplaySSM (<=16 ring, >=1+K, MTP3 example, fp16 state + stochastic rounding), APC only speeds prefill"},
+    {"url": "https://docs.vllm.ai/en/latest/api/vllm/config/cache/", "supports": "mamba_cache_mode none/align semantics; prefix_cache_retention_interval; shared-prefix junction checkpoint config"},
+    {"url": "https://docs.vllm.ai/en/stable/api/vllm/v1/worker/gpu/model_states/mamba_hybrid/", "supports": "align V2 fused GPU state migration; MTP acceptance-aware boundary save; MambaSpecDecodeGPUContext"},
+    {"url": "https://docs.vllm.ai/en/latest/features/automatic_prefix_caching/", "supports": "triton mamba-backend ReplaySSM: spec decode with/without prefix caching, no 16-token cap"},
+    {"url": "https://docs.vllm.ai/en/stable/cli/bench/throughput/", "supports": "sliding-window KV excluded from prefix caching + rebuilt by recomputing trailing window after hit (exclude-and-recompute precedent); prefix-match-unit granularity"},
+    {"url": "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3-Next", "supports": "MambaRadixCache no_buffer/extra_buffer, page-size 64 FLA constraint, --mamba-ssm-dtype bf16/fp32, --max-mamba-cache-size, --mamba-full-memory-ratio 0.9"},
+    {"url": "https://github.com/ai-blaise/sglang/blob/main/docs/basic_usage/qwen3.md", "supports": "extra_buffer: overlap schedule + spec decode + branching states, 2 extra ping-pong mamba slots/request (upstream-doc mirror)"},
+    {"url": "https://vllm.ai/blog/2026-04-22-fp8-kvcache", "supports": "fp8 KV+attention: ITL slope 54% (Llama-8B) / 71-80% (gpt-oss hybrid), head_dim-256 prefill ~1.6x TTFT regression, skip-layers, per-head scales, calibration, FA3 two-level accumulation fix, 1-2pt accuracy"},
+    {"url": "https://docs.vllm.ai/en/v0.34.0/features/quantization/quantized_kvcache/", "supports": "fp8_e4m3 KV support CUDA 11.8+, per-tensor/per-head scales, llm-compressor calibration"},
+    {"url": "https://gpuwerk.com/docs/benchmarks/", "supports": "measured GB10: Qwen3-Coder-30B 80.9 single -> 1078 gen tok/s @256, MoE plateau 128->256 +7.5%; dense 70B 485@128 -> 300@256 collapse; gpt-oss-120b 862.8@256 (Dendro); 50-80% of 273 realized; sm_121 CUTLASS K=64 2x kernel effect; prefill 5705 tok/s (30B)"},
+    {"url": "https://gpuwerk.com/dgx-spark/guides/dgx-spark-memory-bandwidth-measured/", "supports": "73-87% of 273 GB/s realized on dense decode -> ~200-240 GB/s effective"},
+    {"url": "https://robertz.co/knowledge/computer-science/ai-llm-engineering/vllm-settings/concurrency/", "supports": "2xSpark: 8->16 seats +25% aggregate / -34% per-stream; prefix hits 73%->11% under KV pressure; decode at 78-85% of BW"},
+    {"url": "https://docs.vllm.ai/en/stable/features/speculative_decoding/", "supports": "MTP gain high at low QPS, medium-high at high QPS; Dynamic Speculative Decoding; batch-size numerics note"},
+    {"url": "https://docs.vllm.ai/projects/ascend/en/main/user_guide/feature_guide/speculative_decoding.html", "supports": "BS x K critical batch mechanism; batch-size-based dynamic K (Ascend implementation)"},
+    {"url": "https://flashinfer.ai/releases/", "supports": "gdn_paged: paged GDN state pool, CSR page table, page-boundary state writes, decode checkpoint ring, gdn_prefix_materialize; cuDNN GDN/KDA prefill on SM100"},
+    {"url": "https://docs.flashinfer.ai/generated/flashinfer.gdn_prefill.chunk_gated_delta_rule.html", "supports": "GDN chunked kernel state dtypes: fp32 any IO; bf16/fp16/fp8-e4m3/e5m2 with bf16 IO (DV-split schedule)"},
+    {"url": "https://docs.nvidia.com/cudnn/latest/operations/LinearAttention.md", "supports": "FROST GDN kernels: recurrence form, state fp32/bf16/fp16, bf16/fp16 IO"},
+    {"url": "https://arxiv.org/html/2605.22791", "supports": "GDN-2: fp32 state across chunks and recurrent decode, fp32 accumulators, cast at kernel boundary"},
+    {"url": "https://arxiv.org/html/2608.13962", "supports": "measured expert union U(B): 8@B1 -> 168.6/256@B64 (Qwen3.5-35B routing); 64x batch -> ~3x per-token traffic cut; U(B)/B law; skewed routing beats uniform model"},
+    {"url": "https://arxiv.org/html/2504.02263v4", "supports": "MegaScale-Infer: MoE FFN util=(topk/E)(B/F); A100 compute-saturation B>=156; attention/FFN disaggregation 2.56x vs vLLM"},
+    {"url": "https://arxiv.org/html/2411.11217", "supports": "MoE-Lightning HRM: FFN operational intensity grows with batch; MoE FFN decode latency flat across micro-batches; CGOPipe paged-weight prefetch pipelining"}
+  ],
+  "parametric_unverified": [
+    "LLM-in-a-flash (arXiv 2312.11514), Mixtral-offloading (2312.17238), PowerInfer (2312.12456): windowing/prefetch/hot-cold precedents for PLE gather - cited from memory, NOT re-verified this session; mechanisms standard, IDs medium confidence.",
+    "vLLM V1 scheduler flags max_num_partial_prefills / max_long_partial_prefills / long_prefill_token_threshold: exist upstream (~v0.8+), verify presence in the FlashStates fork before recommending.",
+    "QSA indexer cache layout (12 x 128-dim fp8 = 1.5 KB/token) and 60/6 GiB expert/non-expert weight split: assumptions; roofline calibrated to measured 77.6@4streams but absolute numbers move +/-20-30% with the true split.",
+    "Gemma-3n-style PLE published serving optimizations: not searched within budget; on-box measured penalty bands (skill) are stronger evidence than any paper for this table."
+  ],
+  "method": {
+    "searches_used": 8,
+    "extracts_used": 4,
+    "math": "execute_code roofline calibrated against measured single/4-stream throughput; all budget/latency numbers computed, not estimated by hand",
+    "skills_loaded": ["llm-serving-capacity-math", "spark-serve-ops (+ kv-and-context-sizing reference)"],
+    "constraints_respected": "research only; no installs, benchmarks, or serving changes; no access to the fork source (paths/flags to verify are listed per lever)"
+  },
+  "report_path": "/home/sandbox/research_400toks_aggregate_levers.json"
+}

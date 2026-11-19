@@ -1,0 +1,22 @@
+[Unit]
+Description=Swift-FS (FlashStates vLLM) serving on :18010 — boot default
+# User manager cannot order against system units; ExecStartPre waits for the
+# docker daemon + GPU driver instead.
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Restart=no
+Environment=SPEC=1
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+WorkingDirectory=/home/rendel
+# Wait up to 300s for docker + nvidia driver readiness after boot.
+ExecStartPre=/bin/bash -c 'for i in $$(seq 1 60); do docker info >/dev/null 2>&1 && nvidia-smi >/dev/null 2>&1 && exit 0; sleep 5; done; echo "docker/gpu not ready after 300s" >&2; exit 1'
+# Launches the container (docker run -d) and exits. The script's own gate
+# refuses to start if swift-prod / nemotron are holding the pool.
+# NO supervision: if the container crashes later, nothing restarts it.
+ExecStart=/bin/bash /home/rendel/serve-flashstates.sh CONFIRM=1
+TimeoutStartSec=900
+
+[Install]
+WantedBy=default.target

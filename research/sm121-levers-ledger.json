@@ -1,0 +1,243 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "id": 1,
+      "url": "https://github.com/vllm-project/vllm/issues/47749",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 2,
+      "url": "https://docs.vllm.ai/en/latest/features/quantization/modelopt",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 3,
+      "url": "https://docs.vllm.ai/en/latest/api/vllm/model_executor/kernels/linear",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 4,
+      "url": "https://huggingface.co/datasets/witcheer/rtx-5090-benchmarks/blob/main/reports/fp4-consumer-blackwell.md",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 5,
+      "url": "https://github.com/fakoli/anvil-serving/blob/main/docs/findings/blackwell-sm120-lab-notebook.md",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 6,
+      "url": "https://flashinfer.ai/releases",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 7,
+      "url": "https://github.com/NVIDIA/TensorRT-LLM/issues/11799",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 8,
+      "url": "https://github.com/NVIDIA/cutlass/blob/main/examples/79_blackwell_geforce_gemm/79d_blackwell_geforce_nvfp4_grouped_gemm.cu",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 9,
+      "url": "https://raw.githubusercontent.com/NVIDIA/cutlass/main/examples/79_blackwell_geforce_gemm/79a_blackwell_geforce_nvfp4_bf16_gemm.cu",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 10,
+      "url": "https://docs.vllm.ai/en/latest/design/cuda_graphs",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 11,
+      "url": "https://docs.vllm.ai/projects/recipes/en/latest/Qwen/Qwen3-Next.html",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 12,
+      "url": "https://docs.flashinfer.ai/generated/flashinfer.mla.trtllm_batch_decode_with_kv_cache_mla.html",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 13,
+      "url": "https://docs.vllm.ai/en/v0.34.0/api/vllm/utils/deep_gemm",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 14,
+      "url": "https://github.com/deepseek-ai/DeepGEMM/issues/317",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 15,
+      "url": "https://github.com/0xSero/blackwell-gpu-wiki/blob/main/docs/kernels/deepgemm.md",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 16,
+      "url": "https://github.com/deepseek-ai/DeepGEMM/issues/493",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 17,
+      "url": "https://github.com/deepseek-ai/DeepGEMM/issues/236",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 18,
+      "url": "https://docs.vllm.ai/en/v0.18.0/api/vllm/model_executor/layers/fused_moe/fused_marlin_moe",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 19,
+      "url": "https://github.com/sovereignbrah/gb10-inference-wiki/blob/main/05-decode-optimization.md",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "Marlin W4A16 MoE 91-96% of 245.9 GB/s (M = 8-256, model-free)",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "BF16 `F.linear` LM head on vLLM 0.27.1 64% (batch 1) / 86% (batch 2-4) of 273 nominal",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "At M = 8 / 64 / 128 / 256, even a zero-overhead FP4 GEMM measured 1.03-1.07x slower than Marlin W4A16.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "INT4 W4A16 Marlin 86.9; INT4 W4A8 Marlin FP8-MMA 86.7; NVFP4 FlashInfer CUTLASS 65.0; FP8 dynamic Triton MoE 50.5; BF16 30.6 tok/s",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "draft vocabulary full 248K → 64K list, Qwen3.8-Flash-Next | draft head 0.59 → 0.16 GiB per rank; prose +14.1%, coding +12.8%, C1 +18.5%, C4/C5 +4-5%; acceptance 58.6% → 52.2%. Single node, same lever: +10-23%.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "Atomic-add reduction applies only when n < 2048, k ≥ 2048 and `VLLM_MARLIN_USE_ATOMIC_ADD=1`",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "NVFP4 KV 44.0 vs fp8_e4m3 56.8-58.6 (BF16 54-59) tok/s",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "52% of GPU time in cuBLAS BF16 GEMV on non-expert weights; a 3.7x faster QSA kernel left c1 unchanged",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "`--enforce-eager` → CUDA graphs | NVFP4 35B-A3B MoE 23.4 → 66.9 tok/s",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "SM121 gets SM120 paths, never SM100 ones.",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "url": "https://docs.vllm.ai/en/v0.34.0/api/vllm/model_executor/layers/fused_moe/experts/marlin_moe",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 21,
+      "url": "https://docs.vllm.ai/en/latest/cli/run-batch",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 22,
+      "url": "https://github.com/vllm-project/vllm/pull/44075",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 23,
+      "url": "https://docs.vllm.ai/en/stable/api/vllm/config/cache",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 24,
+      "url": "https://github.com/vllm-project/vllm/issues/55196",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 25,
+      "url": "https://docs.vllm.ai/en/v0.14.0/features/quantization/quantized_kvcache",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 26,
+      "url": "https://vllm.ai/blog/2026-04-22-fp8-kvcache",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "For memory-bound decoding the per-token cost of the KV cache can be reduced to 54% of its BF16 counterpart in the best cases.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "the TTFT quadratic coefficient is ~1.6x larger for FP8 than BF16, meaning prefill becomes significantly _slower_ at long contexts due to the register pressure from two-level accumulation at `head_dim = 256`.",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 27,
+      "url": "https://docs.flashinfer.ai/api/gdn_decode.html",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 28,
+      "url": "https://newreleases.io/project/github/flashinfer-ai/flashinfer/release/v0.7.4",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 29,
+      "url": "https://docs.nvidia.com/cudnn/latest/operations/LinearAttention/gdn_decode_flashinfer_backend",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 30,
+      "url": "https://docs.flashinfer.ai/generated/flashinfer.gdn_prefill.chunk_gated_delta_rule.html",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 31,
+      "url": "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.8-Flash-Next.md",
+      "title": "",
+      "accessed": "2026-11-19"
+    }
+  ]
+}

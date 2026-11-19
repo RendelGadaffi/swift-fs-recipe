@@ -1,0 +1,143 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "id": 1,
+      "url": "https://github.com/salient-data/qwen38-next-dgx-recipe",
+      "title": "salient-data Qwen3.8-Flash-Next DGX Spark recipe (14 patches, results, provenance)",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 2,
+      "url": "https://github.com/tonyd2wild/Qwen3.8-Flash-Next-NVFP4-DGX-Spark",
+      "title": "tonyd2wild original recipe + mtp_draft_vocab.py + bench harness",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 3,
+      "url": "https://github.com/sovereignbrah/gb10-inference-wiki/blob/main/05-decode-optimization.md",
+      "title": "gb10-inference-wiki decode optimization (GB10 ruler, Marlin efficiency, draft-head ladder)",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 4,
+      "url": "https://forums.developer.nvidia.com/t/six-weeks-optimizing-qwen3-8-flash-next-on-one-dgx-spark/385463",
+      "title": "NVIDIA forum: six weeks optimizing Qwen3.8-Flash-Next on one DGX Spark",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 5,
+      "url": "https://docs.vllm.ai/en/stable/features/speculative_decoding",
+      "title": "vLLM speculative decoding docs",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 6,
+      "url": "https://arxiv.org/abs/2403.10444",
+      "title": "Block verification for speculative decoding (lossless, >= standard)",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 7,
+      "url": "https://arxiv.org/abs/2511.22972",
+      "title": "FLy: training-free lossy speculative verification",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 8,
+      "url": "https://huggingface.co/blog/lujangusface/tw-eagle3-qwen3-coder-next",
+      "title": "EAGLE-3 trained draft head for Qwen3-Coder-Next (sibling hybrid)",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 9,
+      "url": "https://vllm.ai/blog/2026-04-22-fp8-kvcache",
+      "title": "vLLM FP8 KV cache blog",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 10,
+      "url": "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.8-Flash-Next.md",
+      "title": "SGLang cookbook Qwen3.8-Flash-Next (sm120 GDN, mamba slots)",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 11,
+      "url": "https://github.com/vllm-project/vllm/pull/35387",
+      "title": "vLLM #35387 MTP regression + cudagraph downgrade analysis",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 12,
+      "url": "https://github.com/vllm-project/vllm/pull/51008",
+      "title": "vLLM #51008 uniform FULL capture eliminates eager GDN",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 13,
+      "url": "https://github.com/vllm-project/vllm/issues/53051",
+      "title": "vLLM #53051 prefill misdispatch into spec FULL graph skips GDN state writes",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 14,
+      "url": "https://github.com/vllm-project/vllm/issues/49010",
+      "title": "vLLM #49010 FULL+MTP GDN state corruption via XQA sm120",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 15,
+      "url": "https://github.com/vllm-project/vllm/pull/60068",
+      "title": "vLLM #60068 adaptive drafter early-stop (confidence stop)",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 16,
+      "url": "https://github.com/vllm-project/vllm/pull/59740",
+      "title": "vLLM #59740 FR-Spec context-aware sparse draft head",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 17,
+      "url": "https://github.com/vllm-project/vllm/pull/58863",
+      "title": "vLLM #58863 RecoverSSM GDN+PLE conv rollback",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 18,
+      "url": "https://github.com/vllm-project/vllm/pull/45258",
+      "title": "vLLM #45258 drafter-chain FULL capture RFC",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 19,
+      "url": "https://github.com/vllm-project/vllm/pull/58815",
+      "title": "vLLM #58815 PLE host-file gather",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 20,
+      "url": "https://github.com/vllm-project/vllm/pull/59973",
+      "title": "vLLM #59973 NVFP4 draft lm_head",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 21,
+      "url": "https://github.com/vllm-project/vllm/pull/58681",
+      "title": "vLLM #58681 restore sm12x alignment behavior",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 22,
+      "url": "https://github.com/vllm-project/vllm/pull/54912",
+      "title": "vLLM #54912 widen QSA raw key ring",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 23,
+      "url": "https://github.com/vllm-project/vllm/pull/62841",
+      "title": "vLLM #62841 avoid re-marking committed prompt tail boundaries",
+      "accessed": "2026-11-19"
+    }
+  ]
+}

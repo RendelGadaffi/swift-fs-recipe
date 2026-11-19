@@ -1,0 +1,29 @@
+Swift-FS DGX Spark recipe
+Copyright 2026 Redon Ismailaga (RendelGadaffi)
+
+This product includes software developed by:
+
+- The vLLM project (https://github.com/vllm-project/vllm), Apache-2.0.
+  The serving base is vLLM v0.33.0 via the FlashStates fork
+  (FutureMLS-Lab), with DGX Qwen4Exp model code grafted in.
+- salient-data/qwen38-next-dgx-recipe (Apache-2.0, © salient-data
+  contributors): the 14 upstream patches vendored under
+  research/upstream-recipe/ are their work, used as porting reference;
+  see research/upstream-recipe/UPSTREAM-PROVENANCE.md for their own
+  attribution chain (including vLLM pull requests by their authors).
+- tonyd2wild/Qwen3.8-Flash-Next-NVFP4-DGX-Spark (Apache-2.0): origin of
+  reduced-vocabulary MTP drafting (mtp_draft_vocab.py) and the benchmark
+  harness concept our bench/suite.py follows (categories + fixed prompts).
+- NVIDIA DGX Spark community measurements: gb10-inference-wiki
+  (sovereignbrah), NVIDIA developer forum thread 385463.
+
+Original work in this repo: the bring-up surgery (recipe/patches/,
+P-01..P-09), the int4 private draft-head fix, the FP8 drafter-experts
+constructor fix, the A/B attribution methodology (ATTRIBUTION.md), and
+the suite harness implementation.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0

@@ -1,0 +1,182 @@
+# Attribution: every tok/s gain of swift-fs over swift-prod
+
+**Measured:** 2026-11-19, one DGX Spark (GB10, sm_121, 121 GiB unified). Same fixed
+prompt suite (`bench/suite.py`), temperature 0, warm second runs, both engines on
+the same checkpoint (`Swift-Qwen3.8-Flash-Next`, ukisai AutoRound W4A16, arch
+`Qwen4ExpForConditionalGeneration`). Raw data: `bench/results/suite_results.jsonl`.
+
+**Baseline (swift-prod):** DGX iter6d vLLM image, MTP k=3, block rejection,
+**shared bf16 full-vocabulary draft head** (the drafter reuses the target's
+1.27 GB lm_head every draft step). Counting decode: **57.6 tok/s**.
+
+**Final (swift-fs):** FlashStates fork (vLLM v0.33.0 base + DGX model graft),
+MTP k=3, block rejection, **private int4 Marlin draft head on a 65,536-row vocab
+slice**, FP8 drafter experts, QSA index sharing. Counting decode: **75.9 tok/s**
+(+32%). Full suite:
+
+| workload | swift-prod | swift-fs | gain |
+|---|---|---|---|
+| counting (best-case) | 57.6 | 75.9 | +32% |
+| code | 57.1 | 73.2 | +28% |
+| prose | 32.4 | 44.1 | +36% |
+| reasoning (thinking budget 200) | 101.1 | 105.4 | +4% (noisy case) |
+| chat | 39.2 | 55.0 | +40% |
+| 4-stream aggregate | 79.7 | 87.0 | +9% |
+
+## Decomposition method
+
+Cycle time = acceptance ÷ tok/s. Acceptance on the counting case is 3.99
+(measured via `--per-request-spec-decode-metrics detailed`); prod's acceptance is
+assumed ≈4.0 (same model, same k, and a full-vocab bf16 head drafts at least as
+well as a sliced one) — prod was not instrumented, so this is the one assumed
+input. Draft-head cost per step = head bytes ÷ 273 GB/s spec bandwidth; the
+measured GB10 decode ruler is 230–245 GB/s.[3] The decomposition below reproduces
+the independently measured intermediate stage (bf16 slice head, 67–68 tok/s,
+benchmarked before the int4 fix existed), which is why it is trustworthy.
+
+| stage | tok/s | cycle | head traffic/cycle | step gain |
+|---|---|---|---|---|
+| prod: shared bf16 full-vocab head | 57.6 | 69.3 ms | 3 × 1.27 GB ≈ 14.0 ms | — |
+| + private bf16 65k-slice head | ~67.5 | 59.2 ms | 3 × 336 MB ≈ 3.7 ms | **+17%** |
+| + int4 RTN Marlin quant of that head | 74.2 | 53.8 ms | 3 × 84 MB ≈ 0.9 ms | **+10%** |
+| + FP8 drafter experts + QSA index sharing | 75.9 | 52.6 ms | (draft-layer cost ↓) | **+2%** |
+
+Draft-head traffic alone explains 13.1 of the 16.7 ms cycle gap (**78%**).
+
+## Gain 1 — private reduced-vocabulary draft head (+17%)
+
+**Reason.** The MTP drafter's lm_head read dominates draft-step cost. Restricting
+the draft head to a 65,536-row vocabulary slice cuts per-draft weight traffic from
+1.27 GB to 336 MB (bf16), and a *private* head (built once at load, not shared
+with the target) lets the slice be quantized independently of the target head.
+Out-of-slice tokens get q=0 and can never be accepted — the slice is an acceptance
+ceiling, but on this traffic the ceiling is not binding (see Negative results).
+
+**Method source.** Reduced-vocabulary drafting originates in tonyd2wild's
+`mtp_draft_vocab.py`[2] and is ported into the salient-data recipe as patch 0002
+(`0002-fp8-dense-and-draft-vocab.patch`, reference copy in
+`research/upstream-recipe/`); the recipe serves the 65,536 lowest token ids for
+2–6 concurrent requests.[1] The fork's `nvidia/mtp.py` carries the same private
+head mechanism (`_dv_build`, `VLLM_MTP_DRAFT_VOCAB=ids.npy`); our slice ids come
+from an eval-corpus frequency list. The general technique is frequency-ranked
+draft-vocabulary reduction for speculative decoding.[16]
+
+**Evidence.** Measured 67–68 tok/s with the bf16 slice head (pre-int4 session
+bench, 2026-11-19); roofline Δcycle 10.2 ms vs measured 10.1 ms.
+
+## Gain 2 — int4 RTN Marlin quantization of the private head (+10%)
+
+**Reason.** Quantizing the sliced draft head to int4 (RTN, group 128, Marlin
+layout) cuts per-draft traffic a further 4× (336 → 84 MB). The **target lm_head
+stays bf16 and exact**, and block rejection sampling guarantees the output
+distribution is the target's regardless of draft quality[6] — so this is
+lossless: it can only change acceptance, never correctness. Measured acceptance
+was unchanged (33.4% int4 vs 34.1% bf16 on the probe), confirming precision is
+not the bottleneck.
+
+**Method source.** **Original fix.** The fork already had an int4 draft-head path
+(`VLLM_MTP_DRAFT_HEAD=int4`) but it crashed at load: the call used a foreign
+`marlin_quantize` signature (6-tuple return, bool 4th arg) while the fork's
+helper returns `(w_ref, q_w, scales)` with `input_dtype` 4th. We corrected the
+call in `nvidia/mtp.py` (diff in `recipe/patches/PROVENANCE.md`, fix P-07).
+Prior art for quantized draft heads: the recipe's NVFP4 draft head (patch 0003,
+upstream vllm#59973)[1][20] and the gb10-inference-wiki draft-head cost ladder
+(int4 slice 0.32 ms/draft vs bf16 full 4.66 ms).[3]
+
+**Evidence.** 74.2 tok/s stable across 3 runs; correctness gate (17+25=42 under
+MTP) pass; suite `run1`/`final_fs_*` records.
+
+## Gain 3 — FP8 drafter experts + QSA index sharing (+2% combined)
+
+**Reason.** (a) The MTP drafter's 512 routed experts are bf16 (~5 GB resident);
+casting them to per-tensor FP8 at load halves draft MoE traffic. Draft-only →
+lossless under verification.[6] (b) `index_share_for_mtp_iteration=true` makes
+draft steps 1..k−1 reuse step-0's QSA indexer top-k indices instead of re-running
+the indexer — skips 2 indexer passes per cycle; draft-only approximation, target
+verification unaffected.
+
+**Method source.** FP8 dense/drafter casting: recipe patch 0002 ("cast BF16 dense
+layers to FP8 block-128")[1]; our fork's switch is `VLLM_DRAFTER_EXPERTS_FP8` in
+`vllm_fp8_hybrid.py`, which we repaired (constructor took `moe=layer.moe_config`,
+not `layer=`; canonical pattern from the fork's online-quant base — fix P-08 in
+`recipe/patches/PROVENANCE.md`). On sm_121 the FP8 MoE backend selector falls back
+to TRITON (CUTLASS tensor-scaled FP8 MoE unavailable); the runtime log line
+`Using TRITON Fp8 MoE backend` is the acceptance gate.[3][10] Index sharing is a
+fork/DGX model feature (`config/speculative.py`, `mtp.py:set_skip_topk`), related
+in spirit to the recipe's per-batch speculation settings (patch 0014).[1]
+
+**Evidence.** Suite `run1_draftfp8_indexshare` vs the int4-only stage: 74.2 →
+75.9 warm; conc4 83.2 vs 77.6 pre-sweep baseline (+7%).
+
+## Enablers — bring-up surgery (0 direct tok/s, but nothing runs without them)
+
+All **original work** (ported where noted from the prod iter6d reference image),
+documented with diffs in `recipe/patches/PROVENANCE.md` and
+`docs/troubleshooting.md`:
+
+- **Marlin graft (P-01):** the DGX compiled `_C::marlin_gemm` adds act-order args
+  (`g_idx/perm/is_k_full`, 19-arg schema) vs the v0.33 base; ported prod's
+  `apply_gptq_marlin_linear` + `MPLinearKernel` plumbing + MoE wrapper slots.
+  Without it: `Expected Optional[Tensor] for 'perm' but found int` (the int is
+  `wtype.id` shifted into the perm slot).
+- **moe_align_block_size 7-arg fix (P-02):** fork wrapper passed 8 args vs the
+  compiled 7-arg schema; dropped `scatter_idx` with a loud guard.
+- **QSA cache bind normalization (P-03/04):** fork's padded LBNHC pool views vs
+  DGX QSA ops' dense `[B,N,1,C]` expectation; normalize only when block-dense,
+  else raise (silent strided acceptance would corrupt attention).
+- **GDN backend fix (P-05), frontier ring declarations (P-06):**
+  `resume_catchup="decode"` + `compression_ratio` on QSA rings +
+  `--mamba-cache-mode align` so frontier checkpoints and MTP coexist.
+- **Breakable-cudagraph disable:** fork auto-mode forces whole-forward capture;
+  PLE's CPU copies die inside capture → `VLLM_USE_BREAKABLE_CUDAGRAPH=0` restores
+  production's piecewise mode.
+- **lm_head config surgery (P-09):** checkpoint ships bf16 lm_head but
+  `quantization_config` declared it quantized → prod died at 96% load; set
+  `lm_head: false` + drop from `modules_in_block_to_quantize`.
+
+## FlashStates' own features — +0 tok/s today (honest row)
+
+The fork's signature feature, **frontier hybrid checkpoints** (GDN/QSA state
+recovery for prefix reuse), contributes **zero** decode throughput: decode is
+architecturally independent of it, and prefix reuse is currently blocked at 0%
+hits — `HybridCheckpointManager.complete()` requires every mamba group to cache a
+boundary state, and the dilated PLE short-conv declares
+`supports_update_block_table=False`, vetoing all recovery units. Its payoff is
+multi-turn TTFT (4.3 s → ~0.2 s projected), which is the next engineering
+project. The fork's value today is as the vehicle for the draft-side levers above
+and the 100+ roadmap (`docs/roadmap-150.md`).
+
+## Negative results (measured — do not retry blindly)
+
+- **k=2 vs k=3:** worse single-stream on 4/5 cases (counting 62.5 vs 74.1);
+  slightly better prose (+5%) and conc4 (+6%). k=3 stays for single-stream.
+  Optimal k depends on draft-step cost; with cheap drafts, deeper k wins.[5][11]
+- **Full-vocab int4 head (no slice):** net negative everywhere (counting 69.3 vs
+  74.1): coverage gain on this traffic < the +2.65 ms/cycle head-cost break-even
+  (~5% acceptance). The 65k slice is sufficient; coverage is not the bottleneck.
+- **Stacked infra flags (seqs 32 + async-scheduling + dynamic-K +
+  expandable_segments + 64 PLE workers):** OOM-killed the container mid
+  weight-load (`OOMKilled=true`, exit 137). Infra flags go in one at a time with
+  memory watched. See `docs/troubleshooting.md`.
+- **FLy rejection sampling** (fork `fly.py`): +4–12% at K=3 but **lossy**
+  (quality retention 96.3–97.9%)[7] — excluded by the lossless-only rule.
+
+## Background: MTP itself
+
+Without speculation the same fork serves 30.2 tok/s; native MTP (Qwen3-Next-style
+multi-token prediction heads served as the drafter)[5] takes it to 67–76. Both
+engines have MTP, so this is not a gain *vs prod* — it is the substrate the
+draft-head levers act on.
+
+## Sources
+
+[1] https://github.com/salient-data/qwen38-next-dgx-recipe — salient-data Qwen3.8-Flash-Next DGX Spark recipe (14 patches, results, provenance)
+[2] https://github.com/tonyd2wild/Qwen3.8-Flash-Next-NVFP4-DGX-Spark — tonyd2wild original recipe + mtp_draft_vocab.py + bench harness
+[3] https://github.com/sovereignbrah/gb10-inference-wiki/blob/main/05-decode-optimization.md — gb10-inference-wiki decode optimization (GB10 ruler, Marlin efficiency, draft-head ladder)
+[5] https://docs.vllm.ai/en/stable/features/speculative_decoding — vLLM speculative decoding docs
+[6] https://arxiv.org/abs/2403.10444 — Block verification for speculative decoding (lossless, >= standard)
+[7] https://arxiv.org/abs/2511.22972 — FLy: training-free lossy speculative verification
+[10] https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.8-Flash-Next.md — SGLang cookbook Qwen3.8-Flash-Next (sm120 GDN, mamba slots)
+[11] https://github.com/vllm-project/vllm/pull/35387 — vLLM #35387 MTP regression + cudagraph downgrade analysis
+[16] https://github.com/vllm-project/vllm/pull/59740 — vLLM #59740 FR-Spec context-aware sparse draft head
+[20] https://github.com/vllm-project/vllm/pull/59973 — vLLM #59973 NVFP4 draft lm_head

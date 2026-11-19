@@ -1,0 +1,73 @@
+# Patch provenance — swift-fs bring-up surgery
+
+All fixes target the FlashStates fork tree
+`~/flashstates-research/work/serve_tree/vllm/` (vLLM v0.33.0 base + DGX
+Qwen4Exp model graft) on the DGX Spark. Each was applied to source, baked via
+`Dockerfile.fs`, and md5-verified inside the image before relaunch. Scripts are
+host-specific surgery logs (paths `/home/rendel`, image `flashstates-spark:dev`);
+adapt paths when reusing. **Original** = written for this port; **ported** =
+adapted from the prod iter6d reference image or upstream.
+
+| id | script | what | origin |
+|---|---|---|---|
+| P-01 | `fix_marlin_graft.py` | 14-file marlin graft: prod-style `apply_gptq_marlin_linear` (g_idx/perm/is_k_full), 4-tuple `_get_weight_params` + `has_g_idx` in `MPLinearKernel` (all sibling kernels updated), `marlin_is_k_full/make_empty_g_idx/sort_g_idx`, MoE wrapper trailing `g_idx/perm/is_full_k` at compiled slots, `register_fake` signatures matched. Non-act-order convention: numel-0 int32 g_idx/perm, is_k_full=True. | ported (prod iter6d reference) + original glue |
+| P-02 | `fix_align.py` | `_custom_ops.py::moe_align_block_size` passed 8 args vs compiled 7-arg schema; drop `scatter_idx`, raise NotImplementedError if ever supplied (fork EP feature needs fork kernel). | original |
+| P-03 | `fix_qsa_bind.py` | QSA raw-cache bind: normalize `[B,H,N,C]→[B,N,1,C]` only when H==1 and the squeezed view is block-dense; else raise. Padded LBNHC page strides would corrupt flat slot indexing. | original |
+| P-04 | `fix_qsa_bind3.py` | Same normalization for the compressed-cache bind (its page IS the shared page; contiguity asserted, never silently strided). | original |
+| P-05 | `fix_gdn_backend.py` | GDN backend fix in `model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py` (decode dispatch / state-write path for the grafted backend). | original |
+| P-06 | `fix_catchup.py`, `fix_kv_spec.py`, `fix_mtp_enable.py` | Frontier+MTP coexistence: QSA ring specs declare `resume_catchup="decode"` + `compression_ratio=self.compress_ratio` (group_size stays the ratio when capacity grows with lookahead); KV spec `storage_block_size`/`compress_ratio` properties the base lacks; `--mamba-cache-mode align`; MTP enable path. `layout_groups` refuses frontier+MTP unless all rings decode-only. | original |
+| P-07 | inline (diff below) | int4 private draft head: fork `marlin_quantize` returns 3 values with `input_dtype` 4th arg, not 6 with bool. | original fix of a fork path |
+| P-08 | inline (diff below) | FP8 drafter-experts arm: online MoE methods take `moe=layer.moe_config` (canonical: online-quant base `quant_method_cls(moe=layer.moe_config)`), not `layer=`. **Patch BOTH copies** — work-root `vllm_fp8_hybrid.py` (what Dockerfile COPYs to dist-packages root) and `serve_tree/vllm/vllm_fp8_hybrid.py`; the tree copy alone is a decoy. | original fix of a fork path |
+| P-09 | `fix_lm_head.py` + config surgery | Checkpoint ships bf16 `lm_head.weight` but `quantization_config` declared `lm_head: true` + listed it in `modules_in_block_to_quantize` → prod builds a quantized ParallelLMHead, dies at 96% load. Set `lm_head: false`, drop the entry (backup `config.json.bak-20261119`). Also removed prod's `VLLM_MTP_DRAFT_VOCAB` hook (requires int8 qweight head). | original |
+
+## P-07 exact diff (`models/qwen3_8_flash_next/nvidia/mtp.py`, ~line 500-525)
+
+```diff
+-_, qw, s, _, _, _ = _mq(wt, _st.uint4b8, 128, False)
++_, qw, s = _mq(wt, _st.uint4b8, 128)
+```
+
+Backup: `mtp.py.bak-20261119-dvint4`. Verified: image sha256
+`fb1f840c4ad35711b6ad2e797049abfd6c7a2db0c2a5eeafc6e0f8cf2eb22ffd`, healthy
+boot, 74.2 tok/s stable ×3, acceptance unchanged vs bf16 head.
+
+## P-08 exact diff (`vllm_fp8_hybrid.py`, both copies)
+
+```diff
+-Fp8PerBlockOnlineMoEMethod(layer=layer)
++Fp8PerBlockOnlineMoEMethod(moe=layer.moe_config)
+-Fp8PerTensorOnlineMoEMethod(layer=layer)
++Fp8PerTensorOnlineMoEMethod(moe=layer.moe_config)
+```
+
+Backups: `.bak-20261119-moeinit` (tree), `.bak-20261119` (root). Acceptance gate:
+runtime log `Using TRITON Fp8 MoE backend` on sm_121 (CUTLASS tensor-scaled FP8
+MoE unavailable; a slower fallback would eat the gain — A/B kept it).
+
+## Launch-config fixes (no script)
+
+- `VLLM_USE_BREAKABLE_CUDAGRAPH=0` in `serve-flashstates.sh`: fork auto-mode
+  forces CompilationMode.NONE + whole-forward capture; PLE mmap lookup does CPU
+  copies and dies inside capture. Disabling restores piecewise VLLM_COMPILE
+  (splitting_ops keep PLE/GDN/QSA outside graphs) — production's mode.
+- `--mamba-spec-state-layout compact` rejected for Qwen4Exp → dropped.
+- SPEC=1 branch: `{"method":"mtp","num_speculative_tokens":3,
+  "rejection_sample_method":"block","draft_sample_method":"probabilistic",
+  "truncate_acceptance_at_stop":true,"disable_eagle_block_drop":true,
+  "index_share_for_mtp_iteration":true}` + `--per-request-spec-decode-metrics
+  detailed` + `VLLM_MTP_DRAFT_HEAD=int4` +
+  `VLLM_MTP_DRAFT_VOCAB=/draft-vocab/ids.npy` + `VLLM_DRAFTER_EXPERTS_FP8=1`.
+
+## Rollback
+
+`restore_run1.sh` rebuilds the verified run-1 winner from
+`serve-flashstates.sh.bak-prethroughput` (preserves the failed config as
+`.bak-run4-hung`). Verified config = the one in `recipe/serve-flashstates.sh`.
+
+## Verification pattern (every fix)
+
+1. `ast.parse` + `py_compile` the edited file.
+2. Rebuild `Dockerfile.fs`; md5-compare edited file **inside the image** at the
+   exact destination the COPY writes (root overlay ≠ tree path).
+3. Relaunch; poll `GET /v1/models` ≥600 s (HTTP 200 is the only success signal).
+4. Correctness gate (17+25=42 under MTP) + suite A/B; keep only measured wins.

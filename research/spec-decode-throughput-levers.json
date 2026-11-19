@@ -1,0 +1,262 @@
+{
+ "task": "Maximize single-stream speculative-decoding throughput (target 100 tok/s) for Swift-Qwen3.8-Flash-Next (Qwen4Exp, 36 GDN + 12 full-attn, 512-expert MoE, native 1-layer MTP) on DGX Spark GB10 sm_121, vLLM v0.33-based FlashStates fork. Research only; no installs/benchmarks/serving changes performed.",
+ "headline": [
+  "Acceptance alone cannot reach 100 tok/s: counting (A=4.0) already caps at 74 tok/s because the cycle is 54 ms. Cycle-time reduction is mandatory.",
+  "100 tok/s needs cycle <= A/0.1 ms (A=2.2->22ms, A=3.0->30ms). Verify(4) bandwidth floor ~14-21ms + drafts ~1-2ms => realistic path: cycle ~25-30ms (FULL cudagraphs + cheaper drafts) AND A~2.5-3.0 (vocab-coverage fix; later trained head).",
+  "Optimal K depends on draft-step cost D: with p=0.6/0.3/0.17 and V+3D=54ms, k=3 optimal only if D<=3-4ms; k=1-2 wins if D>=6ms; k=4-6 only for near-deterministic workloads (counting k=6 -> 90-117 tok/s).",
+  "block+probabilistic (current) is the right lossless default: block provably never worse than standard, +5-8% [8]. FLy = lossy +4-12% at K=3 on sibling Qwen3.8-27B MTP (fork-validated).",
+  "Fork forces PIECEWISE (PLE CPU-copy capture blocker) => every forward pays eager GDN/QSA dispatch that upstream FULL_AND_PIECEWISE eliminates (0 eager GDN on uniform steps, #51008 [10]). Biggest cycle-time lever.",
+  "int4 head is NOT the acceptance bottleneck (measured identical to bf16). The 65536/248320 vocab slice (26.4% rows, old eval ids) is a hard ceiling: out-of-slice q=0, never accepted. Fix coverage, not precision."
+ ],
+ "math": {
+  "head_ms_per_draft_step": {
+   "int4_slice65536": 0.32,
+   "int4_slice131072": 0.63,
+   "int4_full": 1.2,
+   "nvfp4_full": 1.3,
+   "fp8_full": 2.33,
+   "bf16_full": 4.66
+  },
+  "mtp_layer_per_draft_step": "bf16 174MB/0.64ms; W4 43MB/0.16ms (saves 1.43ms/cycle ~2.6%); FP8 87MB/0.32ms",
+  "verify_floor_8k_ctx_ms": "14.3-20.8 (expert union 15-30/layer, estimate)",
+  "optimal_k_real_workload": "D=2->k4 38.7; D=3-4->k3 38.3; D=6->k2 39.6; D=8->k1 42.1 tok/s (V=54-3D; p4..6=0.096/0.055/0.031 geometric)",
+  "full_vocab_int4_break_even": "+2.65ms/cycle (+4.9%); pays if relative acceptance gain >~5%",
+  "assumptions": "273GB/s; expert-union and GDN-param estimates labeled; hybrid verify cost grows with k (#35387: verify2/verify1=1.79x) => pushes optimal K down"
+ },
+ "ranked_levers": [
+  {
+   "rank": 1,
+   "lever": "Restore FULL cudagraph capture for uniform spec-decode steps (verify) and drafter chain; keep PLE/GDN graph-safe",
+   "q": [
+    "5",
+    "6"
+   ],
+   "gain": "Largest single lever: remove ~10-20 ms/cycle of eager GDN/QSA Python dispatch (48 GDN eager calls ~15.4 ms CPU per pass, microbenched in #51008; #35387 fit step time = 22.4 + 23.7 ms per spec token on Qwen3.8-27B after FULL_AND_PIECEWISE->PIECEWISE downgrade). Cycle 54 -> ~25-35 ms plausible => ~1.5-2x. RFC #45258 measured drafter-chain FULL capture worth ~15-18% of decode step time (EAGLE-class).",
+   "confidence": "medium-high on mechanism and direction (upstream instrumented evidence), medium on magnitude on GB10 (Grace CPU dispatch cost differs from the Xeon/5090 boxes measured upstream)",
+   "effort": "high: fork deliberately runs PIECEWISE because PLE mmap lookup does CPU copies and dies inside capture (VLLM_USE_BREAKABLE_CUDAGRAPH=1 whole-forward capture fails; =0 gives piecewise with splitting_ops). Need graph-safe PLE staging (pre-copy rows / graph-safe memcpy) or per-op subgraph capture of GDN cores, then FULL_AND_PIECEWISE for uniform decode (query_len = k+1 constant).",
+   "risk": "Must backport guards: #53051 prefill misdispatched into spec-decode FULL graph skips GDN state writes -> garbage + acceptance 12% vs 79%; #49010 FULL+MTP corrupts GDN recurrent state via XQA on sm120 NVFP4 Qwen3.6-27B. Validate output equivalence + acceptance probes after enabling.",
+   "action": "Backport upstream uniform-decode FULL dispatch + #53051 misdispatch guard into the fork; make PLE lookup capturable (or exclude via a graph-safe pre-stage); capture sizes n*(k+1); A/B cycle time and acceptance with equivalence check. Do NOT enable before the guards are in.",
+   "evidence": [
+    "[10] #51008 (superseded thread, correction verified): uniform decode steps run GDN with 0 eager invocations under FULL capture; MTP proposer is EagleProposer on main-forward hidden states and does NOT re-run the 48-layer GDN model; eager 48-layer GDN pass ~15.4 ms CPU microbench; eager GDN only on non-uniform/mixed steps (~4.5%)",
+    "[1] #35387: Qwen3.8-27B TP=1 no-spec 57 tok/s (17.5 ms/step) vs MTP n=1/2/3 = 40.6/36.0/32.7 tok/s, acceptance 1.87/2.50/3.06; step time 22.4+23.7 ms per spec token; attributed to cudagraph downgrade putting qwen_gdn_attention_core eager (0.35 ms/call vs 0.094 ms full-attn)",
+    "[17] vLLM CUDA-graphs design: FULL_AND_PIECEWISE = full graph for uniform decode (incl. spec decode max_query_len=1+k), piecewise otherwise; hybrid backends downgrade mode to min capability",
+    "[19] RFC #45258: FULL cudagraph for spec-decode drafter chain steps, measured ~15-18% of decode step time (title quoted in #51008; secondary citation)",
+    "local: serve-flashstates.sh lines 43-44: -cc.cudagraph_mode=PIECEWISE with splitting_ops incl. qwen_gdn_attention_core, sparse_attn_indexer, ple_mmap_lookup; flashstates-spark-port skill documents the PLE CPU-copy capture blocker"
+   ]
+  },
+  {
+   "rank": 2,
+   "lever": "Fix draft-vocab coverage: frequency-ranked slice rebuild (128k-160k rows) or full-vocab quantized head",
+   "q": [
+    "3"
+   ],
+   "gain": "Removes a hard acceptance ceiling: slice covers 65536/248320 = 26.4% of rows; any target next-token outside the slice has q=0 and can never be accepted (code scatters -inf). Gain 0-15%+ depending on out-of-slice mass of real traffic (code identifiers/multilingual highest). Cost: slice 131072 int4 +0.95 ms/cycle (+1.8%); full int4 +2.65 ms (+4.9%); built-in draft_lm_head_quantization nvfp4 full +2.96 ms, fp8 +6.0 ms. Break-even ~5% relative acceptance.",
+   "confidence": "high on mechanism (read the private-head code), medium on magnitude (out-of-slice mass unmeasured)",
+   "effort": "low-medium: rebuild ids file from real-traffic token frequencies (Zipf: top-65536 by frequency covers ~99% of natural text; eval-corpus ids do not); or set draft_lm_head_quantization=nvfp4 (MRV2, fork built-in, full-vocab copy 0.35 GiB) and drop the private head",
+   "risk": "larger head adds per-draft bandwidth (numbers above); fp8 full head (+6 ms/cycle) likely net-negative unless out-of-slice mass is large; nvfp4/int4 preferred",
+   "action": "First measure out-of-slice mass offline: token-frequency histogram of real chat/code traffic vs draft-vocab-ids-K65536.txt (on spark host), plus per-position acceptance from --per-request-spec-decode-metrics detailed. If mass >~3-5%, rebuild slice frequency-ranked at 131072 rows int4 (cheapest) or switch to full-vocab nvfp4 via the built-in flag.",
+   "evidence": [
+    "local: merge/vllm/models/qwen3_8_flash_next/nvidia/mtp.py:458-468: _dv_compute_logits builds full-vocab -inf tensor and index_copy_ of sliced rows -> out-of-slice draft probability is exactly 0",
+    "local: fork docs mtp.md: draft_lm_head_quantization fp8|nvfp4 gives drafter a quantized copy of the shared 248k x 2560 head (0.6 / 0.35 GiB); target verifies with its own head so outputs unchanged, only acceptance length can move; 'helps most on bandwidth-bound GPUs with a large vocabulary'",
+    "local: fork config speculative.py:484-489: fp8 = per-row weight + per-token act scales; nvfp4 = weight-only W4A16; MRV2 only",
+    "derived/measured: int4 head acceptance identical to bf16 (33.4% vs 34.1%) -> precision is not the bottleneck; coverage is the untested variable"
+   ]
+  },
+  {
+   "rank": 3,
+   "lever": "Keep block+probabilistic; trial FLy (lossy) on chat/prose; synthetic is a benchmarking knob only",
+   "q": [
+    "2"
+   ],
+   "gain": "block vs standard: +5-8% wall-clock, provably never worse, optimal in expected tokens/iteration (already enabled - no action). FLy vs standard/block: +4-12% at K=3 (fork-validated MRV2: Qwen3.8-27B MTP 1.041-1.095x B300, 1.055-1.116x MI355X), +20-31% at K=8 (Qwen3.5-122B-A10B MTP); biggest upside on high-entropy prose where acceptance is 33%. draft_sample_method: keep probabilistic at T>0 (expected acceptance 1-TV(p,q) >= greedy's p(argmax)); at T=0 both collapse to argmax and are identical.",
+   "confidence": "high for block (paper + code), medium-high for FLy gain (sibling hybrid model + same method, different hardware), high for sampling-method semantics (code read)",
+   "effort": "low: rejection_sample_method=fly, fly_window_size=min(6,k-1), fly_entropy_threshold=0.3, fly_entropy_top_k=3; requires k>=2",
+   "risk": "FLy is intentionally lossy (does not preserve target distribution); fork-validated quality retention >=96.3-97.9% on reasoning suites (one fewer AIME25 answer). Gate behind per-deployment quality eval; not for strict-lossless contracts. synthetic accepts drafts at configured decaying rates regardless of target logits (code: accepted = u < rate) - distribution NOT preserved; use only for offline acceptance-length what-if studies. block only engages on the probabilistic path (greedy bypasses it).",
+   "action": "No change to lossless default. Run FLy as an opt-in config on chat/prose traffic with a quality regression suite; combine with K=4-6 only after lever 1 cuts draft cost (FLy gains grow with K).",
+   "evidence": [
+    "[8] arXiv 2403.10444 'Block Verification Accelerates Speculative Decoding' (Sun, Mendlovic, Leviathan et al.): joint block verification optimal in expected tokens/iteration, never worse than token-level, 5-8% wall-clock speedups, lossless (abstract verified)",
+    "[9] arXiv 2511.22972 'Training-Free Loosely Speculative Decoding' (FLy, Li et al., AMD): entropy gate + deferred window, training-free, >99% accuracy claimed in paper (abstract verified)",
+    "local: fork docs fly.md: MRV2 validated table incl. Qwen3.8-27B MTP K=3 and Qwen3.5-122B-A10B MTP K=8 speedups vs Standard SD; quality retention min 96.30% NVIDIA / 96.43% AMD; 'FLy is intentionally lossy'",
+    "local: dgx_base rejection_sampler_utils.py:595-627 block branch (joint prefix ratio + residual mass, single uniform picks longest accepted prefix); 583-587 synthetic branch (u < rate); 660-662 standard p/q test; fork README: greedy = one-hot target-only acceptance"
+   ]
+  },
+  {
+   "rank": 4,
+   "lever": "Set K from measured draft-step cost; add batch-size dynamic K for concurrency; adaptive verification is not usable on this hybrid today",
+   "q": [
+    "1",
+    "6"
+   ],
+   "gain": "At current acceptance (0.6/0.3/0.17): if D=6-8 ms, dropping k=3->2 or 1 gains +3-9% (39.6-42.1 vs 38.3 tok/s); if D<=3 ms keep k=3 (k=4 marginally better at D=2). k=5-6 gains nothing on real workloads (p5~0.055, p6~0.031) but lifts counting from 74 to 90-117 tok/s. Dynamic K protects throughput at concurrency (verify batch = BS*(k+1) grows MoE expert dispatch; EAGLE3 wide-tree regressed Terminal-Bench to 0.89x at B=32 on the sibling hybrid).",
+   "confidence": "high on the tradeoff math (derived from measured acceptance), medium on D (unmeasured; must be derived from metrics)",
+   "effort": "low: num_speculative_tokens_per_batch_size e.g. [[1,1,3],[2,8,2],[9,10,1]] (max-num-seqs=10); fork docs: tested with Eagle/Eagle3/DFlash, MTP 'may or may not work out of the box' - smoke-test; MRv1 piecewise-only, no DP",
+   "risk": "Adaptive verification (enable_adaptive_verification): fork docs claim EAGLE/MTP/DFlash/DSpark support via an online logistic acceptance estimator, but the fork config docstring still says dspark-only, and the manager hard-requires full cudagraphs + attention backends tolerating device-decided query lengths + varlen decode graphs (AttentionCGSupport.ALWAYS). Qwen4Exp's QSA/GDN/PLE backends are very likely rejected at startup; also docs warn 'do not assume it works with Mamba2 targets'. At BS=1 it would keep the full block anyway (memory-bound => drafts nearly free) - it is a concurrency lever, not a single-stream lever.",
+   "action": "Derive V and D from existing counters (ITL histogram + acceptance_histogram: cycle = tokens_emitted/rate; regress cycle on k via a K-sweep when benchmarking is permitted). Until then keep k=3 for mixed traffic; consider k=2 if D proves >=6 ms. Add the batch-size schedule for concurrency. Do not spend effort enabling adaptive verification on Qwen4Exp before lever 1 (full graphs) exists.",
+   "evidence": [
+    "[5] Official vLLM Qwen3-Next recipe uses num_speculative_tokens=2 (search snippet)",
+    "[22] vLLM v0.18 SpeculativeConfig warns num_speculative_tokens > n_predict 'will run multiple times of forward on same MTP layer, which may result in lower acceptance rate' (search snippet)",
+    "[1] #35387 Qwen3.8-27B: per-position acceptance decays 87%->78%->68% for n=1/2/3 while step time grows linearly - deeper K reusing one MTP layer has diminishing returns",
+    "[11] EAGLE3 B=32 wide tree (topk=4) regressed Terminal-Bench 0.89x via MoE expert dispatch; narrow tree (topk=1, steps=5) removed the regression",
+    "local: fork docs dynamic_speculative_decoding.md + adaptive_verification.md; fork config speculative.py:594-596 (dspark-only docstring); fork adaptive_verification.py maybe_create manager backend gates; dgx_base llm_base_proposer.py:619-628 already handles Dynamic SD K=0"
+   ]
+  },
+  {
+   "rank": 5,
+   "lever": "Cheap draft-step cost cuts: enable QSA index sharing across MTP iterations; quantize the bf16 MTP layer to W4A16 (or FP8)",
+   "q": [
+    "5"
+   ],
+   "gain": "index_share_for_mtp_iteration=true: draft steps 1..k-1 skip the QSA indexer top-k and reuse step-0 indices (implemented for this exact model: set_skip_topk/compact_topk_indices). Saves (k-1) indexer runs/cycle; indexer is an eager splitting op whose cost scales with context - est. 1-3 ms/draft at long ctx => up to ~10% cycle (unmeasured). MTP layer W4: active read 174 MB -> 43 MB/draft-step, saves 0.48 ms/draft = 1.43 ms/cycle (~2.6%); FP8 saves half that. Both are draft-only: target verify stays exact => distribution-lossless; only acceptance can move (head-quant A/B suggests small impact). Lower D also shifts optimal K upward (lever 4).",
+   "confidence": "high on mechanisms (code verified), medium on magnitudes (bandwidth math + unmeasured indexer cost)",
+   "effort": "low for index sharing (spec-config override; check checkpoint config.json default first - /models not readable from this sandbox); medium for MTP W4 (checkpoint mtp.* GPTQ with its own group_size + fork MTP quant-resolution path is a known bring-up trap per flashstates-spark-port skill)",
+   "risk": "index sharing approximates the sparse pattern for later draft positions - may shave late-position acceptance slightly (flag exists precisely for this trade; HF-config default is False). MTP quant must not repeat the lm_head/int2 perm-slot loader traps documented in the port skill.",
+   "action": "Read /models/swift-1.5-gb10/config.json for index_share_for_mtp_iteration; if absent/false set it true in --speculative-config and compare per-position acceptance + cycle. Quantize MTP experts to W4A16 Marlin (group 128, matching the head recipe) in a checkpoint rebuild; CPU quant-resolution probe before any launch.",
+   "evidence": [
+    "local: dgx_base llm_base_proposer.py:580-615 (step-0 computes indices, steps 1+ skip_topk=True + compact_topk_indices); merge/vllm/models/qwen3_8_flash_next/nvidia/mtp.py:244-248 set_skip_topk; nvidia/indexer_qsa.py skip_topk; fork config speculative.py:463-465 override key",
+    "local: fork docs mtp.md + config: draft quantization changes only acceptance, target head exact",
+    "derived/measured: bandwidth math at 273 GB/s (see baseline_math)"
+   ]
+  },
+  {
+   "rank": 6,
+   "lever": "Trained draft head: EAGLE-3 for this backbone (medium-term) or DFlash parallel block drafting (high ceiling, high effort)",
+   "q": [
+    "3",
+    "4"
+   ],
+   "gain": "EAGLE3 on the SAME backbone class (Qwen3-Coder-Next: 36 GDN + 12 attn, 512 experts top-10, 48 layers): 1.37x mean single-user vs NO-spec baseline (SWEBench 1.52x, HumanEval/Terminal-Bench 1.39x, MT-Bench 1.18x), 278 MB head, tree steps=3/topk=4/8 tokens, 4xH200 TP=4. If a Qwen4Exp-trained head lifts acceptance length 2.2 -> 3.0-3.5 at similar draft cost: +35-60%. DFlash drafts k tokens in ONE parallel forward (eliminates k-1 draft steps): paper claims acceptance comparable to EAGLE-3-5L with much higher speedup and 'consistently improves over native MTP' on Qwen3.5/Qwen3-Coder; z-lab Qwen3.5-27B-DFlash up to 5.2x HumanEval c=1 (B200/SGLang); NVIDIA ModelOpt on vLLM H100 TP=1 MT-Bench 145->443 tok/s (3.1x), 44% draft acceptance. No public Qwen4Exp/Swift head exists - training required.",
+   "confidence": "medium for EAGLE3 transfer (sibling backbone, but vs no-spec baseline, not vs native MTP; SGLang-fork-only today), low-medium for DFlash on THIS hybrid (hybrid-GDN DFlash port on Qwen3.6-35B-A3B collapsed acceptance to 0.129-0.146 vs MTP 0.667 in #41190)",
+   "effort": "high: EAGLE3 aux hidden states must come from the 12 attention layers only (GDN recurrent states incompatible) - layers 3/23/47 in the thoughtworks recipe; fork already ships method=extract_hidden_states + eagle3 serving path, so data collection + serving exist; training via SpecForge/ModelOpt (thoughtworks used 8xH200). DFlash additionally needs the hybrid port (slot mappings/GDN state) that #41190 shows is fragile.",
+   "risk": "Native MTP is multi-step trained for train/inference consistency (Qwen blog) - a strong baseline; do not assume a trained head beats it without an A/B. Wide trees inflate MoE expert dispatch on bandwidth-poor GB10 (B=32 regression evidence); prefer chain/narrow-tree. EAGLE3 head adds aux-hidden-state plumbing to the verify forward.",
+   "action": "Medium-term: collect aux hidden states from attention layers via fork extract_hidden_states on real traffic, train an EAGLE3 head (SpecForge TTT), A/B against native MTP at equal K with per-position metrics. Treat DFlash as a research spike only after the hybrid port lessons from #41190 are addressed. Keep native MTP as the production default meanwhile.",
+   "evidence": [
+    "[11] Thoughtworks blog: full B=1/B=32 tables, 278 MB head, attention-only aux layers, code>chat inversion, SGLang fork requirement (extracted)",
+    "[12] Model card: SpecForge-trained, TTT objective, layers 3/23/47, 'Requires SGLang fork' (search snippet)",
+    "[13] DFlash paper (arXiv 2602.06036): acceptance comparable to EAGLE-3-5L, higher speedup via parallel block drafting, consistently improves over native MTP where both available (search snippet)",
+    "[14] ModelOpt dflash.md: vLLM nightly v0.19.1+ H100 MT-Bench TP=1 443 vs 145 tok/s; 44% vs 16.5% draft acceptance; 'MTP-1 achieves 91% acceptance on Qwen3.5-4B' (search snippet)",
+    "[2] #41190: hybrid-GDN Qwen3.6-35B-A3B TP=1: MTP n=3 23.7 tok/s acceptance 0.667 vs DFlash variants 20.0/17.3/7.8 tok/s acceptance 0.129/0.146/0.003 (search snippet)",
+    "[16] Qwen3-Next blog: native MTP multi-step trained to keep training/inference consistency, high acceptance (search snippet)"
+   ]
+  },
+  {
+   "rank": 7,
+   "lever": "Spec-decode x prefix-caching hygiene (keep lookahead hashes + block-drop disabled; watch hit rate)",
+   "q": [
+    "6"
+   ],
+   "gain": "MTP demonstrably lowers prefix-cache hit rate upstream (#38182: ~92% -> ~71% per corroborating rebench; #35387: computed_tokens 1696 -> 1006 with MTP on). For multi-turn chat/agent traffic with long shared prefixes this is a large prefill/TTFT tax that masks decode gains. Fork already carries the fix mechanisms: lookahead block hashes (default on), disable_eagle_block_drop=true (set), VLLM_KEEP_DRAFT_BLOCKS=1 (set). Expected: recover most of the hit-rate loss; decode-side gain indirect but real on prefix-heavy traffic.",
+   "confidence": "medium-high (upstream measurements + fork mechanism code read; fork-specific hit rates unmeasured)",
+   "effort": "low: keep current flags; measure vllm:prefix_cache hit counters with/without disable_eagle_block_drop (it exists exactly to measure the acceptance impact of reusing the trailing block)",
+   "risk": "Reusing the trailing block can affect acceptance (why the flag is experimental) - measure both hit rate and acceptance. Frontier prefix-reuse is separately BLOCKED on Qwen4Exp by the dilated PLE short-conv (cannot checkpoint boundary states; 0% hits confirmed locally) - architectural, decode throughput unaffected; do not conflate the two. Hybrid partial-cache-hit work upstream: RFC #45702 / bug #44637 (secondary citations via #35387).",
+   "action": "Keep current settings; add prefix-hit-rate + acceptance to the measurement plan; if external KV consumers exist, they must share the lookahead-hash setting.",
+   "evidence": [
+    "[20] #38182 MTP prefix-cache hit-rate drop (referenced in extracted #35387; title secondary)",
+    "[21] LinkedIn rebench of Qwen3.6-35B-A3B: 'Per vllm Issue #38182, MTP drops prefix-cache hit rate ~92% -> ~71%; cache-loss penalty was masking MTP's actual compute speedup' (search snippet)",
+    "[1] #35387 tail: request_prefill_kv_computed_tokens 1696 -> 1006 when MTP disabled, matching #38182 (extracted)",
+    "local: fork config speculative.py:473-483 (disable_eagle_block_drop / disable_lookahead_block_hashes semantics incl. KV-event consumer warning); serve-flashstates.sh flags; flashstates-spark-port skill: frontier 0-hit root cause = PleShortConvAttentionMetadataBuilder.supports_update_block_table=False"
+   ]
+  },
+  {
+   "rank": 8,
+   "lever": "Reliability backports that protect the gains (structured-output livelock, GB10 accepted-tokens event hang, D2H sync)",
+   "q": [
+    "4",
+    "6"
+   ],
+   "gain": "No direct tok/s, but prevents total-throughput collapses on exactly this model class + hardware: (a) #49210 MTP + xgrammar structured outputs livelock with corrupted acceptance accounting (>100%) - this deployment serves tool calls (--enable-auto-tool-choice, qwen3_xml parser); (b) GB10-specific silent hang at num_accepted_tokens_event.synchronize() in _prepare_inputs after transient NVRM NV_ERR_NO_MEMORY (reported on Qwen3.5-122B-A10B, GB10 SM121 121 GiB, MTP n=2 - same hardware class); (c) the per-step accepted-tokens D2H sync before mamba_postprocess is both a hang point and a latency bubble - upstream async/device-side scheduling removes it.",
+   "confidence": "high that these failure modes exist on this model class (extracted reports), medium that the fork shares the exact code paths (v0.33 base is newer; verify by source inspection)",
+   "effort": "medium: grep fork for num_accepted_tokens_event / _update_states_after_model_execute and the xgrammar spec-decode accounting fix; backport or harden (try/except + event re-create, or device-side acceptance count)",
+   "risk": "none beyond normal graft discipline (CPU dry-run + baked-image verification per port skill)",
+   "action": "Source-inspect the fork's hybrid post-verify sync path and structured-output spec accounting; backport fixes before long-running agent workloads. Add a metrics-stall watchdog (generation_tokens_total unchanged while requests running) as detection.",
+   "evidence": [
+    "[4] #49210: qwen3_next_mtp k=3 + xgrammar disable_any_whitespace livelock; 'Avg Draft acceptance rate: 104.2%' accounting corruption before hang (search snippet)",
+    "[1] #35387 fank comment (extracted): 3 identical py-spy hangs on GB10/SM121 at gpu_model_runner num_accepted_tokens_event.synchronize(), each preceded by NVRM NV_ERR_NO_MEMORY; prefix caching off gated on #44637/#45702"
+   ]
+  }
+ ],
+ "path_to_100": {
+  "constraint": "A/C >= 0.1 tok/ms. Acceptance-only ceiling at current cycle = 74 tok/s (proven by counting task).",
+  "realistic_plan": "Lever 1 (FULL graphs, cycle 54->~25-35 ms) + lever 5 (index sharing, W4 MTP: -2-4 ms) + lever 2 (coverage, A 2.2->2.5-3.0) => ~70-120 tok/s band; 100 tok/s sits at cycle ~28-30 ms with A~2.8-3.0. Lever 6 (trained head, A->3.0-3.5) provides margin. FLy (lever 3) adds +4-12% if lossy is acceptable.",
+  "floor_check": "verify(4) bandwidth floor ~14-21 ms at 8k ctx + drafts ~1-2 ms => cycle floor ~16-23 ms; at A=2.2 that is 96-138 tok/s theoretical - 100 is physically reachable but requires near-floor cycles, i.e. dispatch overhead must nearly vanish."
+ },
+ "measurement_plan": [
+  "Enable --per-request-spec-decode-metrics detailed at next planned restart; collect acceptance_histogram + per_step arrays per workload class (fork docs acceptance_metrics.md; Prometheus spec_decode counters already exist).",
+  "Derive draft-step cost D: regress observed cycle time (ITL x tokens-per-cycle) against k using existing metrics; no new benchmark harness needed.",
+  "Offline: token-frequency histogram of real chat/code traffic vs draft-vocab-ids-K65536.txt to quantify out-of-slice mass (lever 2 go/no-go).",
+  "Read /models/swift-1.5-gb10/config.json: index_share_for_mtp_iteration default, mtp layer dtype/quant declarations (not readable from this sandbox).",
+  "CPU dry-run probe of adaptive-verification backend gates if ever attempted (expect rejection on QSA/GDN/PLE).",
+  "Watch prefix-cache hit counters and acceptance together when touching block-drop/lookahead flags."
+ ],
+ "sources": {
+  "1": "https://github.com/vllm-project/vllm/issues/35387 (extracted)",
+  "2": "https://github.com/vllm-project/vllm/issues/41190 (search snippet)",
+  "3": "https://github.com/vllm-project/vllm/issues/53051 (search snippet)",
+  "4": "https://github.com/vllm-project/vllm/issues/49210 (search snippet)",
+  "5": "https://docs.vllm.ai/projects/recipes/en/stable/Qwen/Qwen3-Next.html (search snippet)",
+  "6": "https://docs.vllm.ai/en/latest/features/speculative_decoding/ (search snippet + local fork copy read in full)",
+  "7": "https://docs.vllm.ai/projects/ascend/en/main/user_guide/feature_guide/speculative_decoding.html (search snippet)",
+  "8": "https://arxiv.org/abs/2403.10444 (extracted (abstract))",
+  "9": "https://arxiv.org/abs/2511.22972 (extracted (abstract))",
+  "10": "https://github.com/vllm-project/vllm/issues/51008 (extracted)",
+  "11": "https://huggingface.co/blog/lujangusface/tw-eagle3-qwen3-coder-next (extracted)",
+  "12": "https://huggingface.co/thoughtworks/Qwen3-Coder-Next-Eagle3 (search snippet)",
+  "13": "https://arxiv.org/abs/2602.06036 (search snippet (html mirror))",
+  "14": "https://github.com/NVIDIA/Model-Optimizer/blob/main/examples/speculative_decoding/doc/dflash.md (search snippet)",
+  "15": "https://z-lab.ai/projects/dflash/ (search snippet)",
+  "16": "https://qwen.ai/blog?id=qwen3-next (search snippet)",
+  "17": "https://docs.vllm.ai/en/stable/design/cuda_graphs/ (search snippet)",
+  "18": "https://github.com/vllm-project/vllm/issues/49010 (search snippet)",
+  "19": "https://github.com/vllm-project/vllm/issues/45258 (secondary (quoted verbatim in extracted #51008))",
+  "20": "https://github.com/vllm-project/vllm/issues/38182 (secondary (referenced in extracted #35387; corroborated by [21]))",
+  "21": "https://www.linkedin.com/posts/thc1006_llm-opensource-machinelearning-activity-7452778212759183361-1c4z (search snippet)",
+  "22": "https://docs.vllm.ai/en/v0.18.0/api/vllm/config/speculative/ (search snippet)"
+ },
+ "local_evidence": [
+  "serve-flashstates.sh: PIECEWISE+splitting_ops(GDN/QSA/indexer/PLE), SPEC=1 {mtp,k3,block,probabilistic}, compact mamba state, VLLM_MTP_DRAFT_VOCAB ids mount",
+  "fork docs speculative_decoding/{README,fly,adaptive_verification,dynamic_speculative_decoding,mtp,acceptance_metrics,lilicorr}.md (FLy MRV2 tables; draft_lm_head_quantization fp8/nvfp4 0.6/0.35GiB for 248k x2560; adaptive-verify requirements)",
+  "fork config speculative.py:463-498,594 (index_share override, block-drop/lookahead-hash semantics, head quant MRV2, truncate_at_stop, adaptive=dspark docstring)",
+  "dgx_base rejection_sampler_utils.py:560-839 (block joint-prefix kernel, synthetic u<rate, standard p/q, greedy argmax; block residual resampling)",
+  "dgx_base llm_base_proposer.py:580-628 + nvidia/mtp.py:244-248 + indexer_qsa.py (QSA index sharing implemented for this model; Dynamic SD K=0 path)",
+  "nvidia/mtp.py:450-593 private head: -inf full-vocab scatter of sliced int4 rows (coverage ceiling mechanism), self-check logger",
+  "fork adaptive_verification.py manager: full-cudagraph + varlen/device-query-len backend gates (likely rejects QSA/GDN/PLE)",
+  "skills flashstates-spark-port (PLE capture blocker; frontier prefix-reuse 0% hits = dilated PLE short-conv cannot checkpoint; MTP quant traps) + spark-serve-ops (single-tenant pool)"
+ ],
+ "parametric_labeled": [
+  {
+   "claim": "Zipf: top-65536 frequency-ranked vocab rows cover ~99%+ of natural-text tokens; eval-corpus-ranked ids do not",
+   "confidence": "medium-high (general corpus linguistics; exact coverage for this traffic unmeasured)"
+  },
+  {
+   "claim": "Probabilistic draft acceptance expectation = 1 - TV(p,q) >= greedy one-hot acceptance p(argmax_q) at T>0",
+   "confidence": "high (derivable from the rejection rule; standard result)"
+  },
+  {
+   "claim": "GDN ~20M params/layer and expert-union 15-30 for verify floor",
+   "confidence": "low-medium (estimates; floor presented as a range)"
+  },
+  {
+   "claim": "GB10 Grace CPU eager-dispatch cost may be lower than the Xeon/5090 measurements upstream",
+   "confidence": "medium (direction of uncertainty stated; lever 1 magnitude should be re-measured on-box)"
+  },
+  {
+   "claim": "DeepSeek-style index sharing slightly perturbs late-position sparse attention patterns",
+   "confidence": "medium (mechanism implies approximation; flag default False suggests caution)"
+  }
+ ],
+ "budget": {
+  "web_searches": 7,
+  "web_extract_calls": 3,
+  "urls_extracted": 5,
+  "note": "within ~8 searches + 4 extracts cap (extracts counted per call; 5 URLs over 3 calls). Local fork source tree read extensively (free, not web)."
+ },
+ "issues": [
+  "/models/swift-1.5-gb10 not accessible from this sandbox (checkpoint config defaults, e.g. index_share_for_mtp_iteration, could not be read - listed as a follow-up).",
+  "Fork internal contradiction: adaptive_verification.md claims MTP support via online estimator while config docstring says dspark-only; resolved by reading the manager's backend gates (likely rejects Qwen4Exp backends) - flagged rather than smoothed over.",
+  "Issue #51008's original 'proposer runs GDN eager' claim was overturned by its own author; report uses only the corrected findings (uniform FULL capture works; proposer does not re-run GDN).",
+  "Extract budget: 5 URLs over 3 calls (cap ~4 extracts interpreted per-call); searches 7/8."
+ ],
+ "files": [
+  "/home/sandbox/spec-decode-throughput-levers.json (this report)",
+  "/home/sandbox/spec-decode-throughput-levers-full.json (extended version with per-question answers)"
+ ]
+}
