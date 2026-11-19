@@ -79,6 +79,12 @@ Blockers mapped in our fork:
   anyway during verification. Log (context, target top-k) pairs as free training
   signal; periodically calibrate the int4 head's scales or refresh a small
   adapter — a self-improving draft head with zero extra inference cost.
+- **O4 — PLE int8 per-row repack (accuracy upgrade, zero memory cost).** The
+  running PLE table is fp8 e4m3 with a single per-tensor scale (~Q4-class
+  fidelity — below the owner's Q6 threshold). Repack from the bf16 source to
+  int8 + per-row bf16 scales: same 51.2 GB footprint + ~640 MB scales, Q8-class
+  fidelity, dequant at gather time. Quality lever, not speed — gated on the
+  eval battery in `docs/accuracy-impact.md`.
 - **O3 — Confidence-gated per-step k without FULL graphs.** The fork's
   `OnlineAcceptanceEstimator` + `draft_token_confidence_probs` can drive a
   per-request k choice now (the full adaptive-verification cost tables need

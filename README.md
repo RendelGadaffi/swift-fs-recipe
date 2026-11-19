@@ -89,6 +89,7 @@ bench/
 docs/
   throughput-research.md  4-stream research report (roofline, levers, sources)
   roadmap-150.md          path to 100/150: levers, guards, original methods
+  accuracy-impact.md      precision audit of the whole stack + eval battery
   troubleshooting.md      bring-up collisions + OOM lesson + diagnostics
   memory-budget.md        the 121 GiB pool: who lives where, what OOMs
 research/
