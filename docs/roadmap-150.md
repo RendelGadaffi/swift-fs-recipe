@@ -34,7 +34,12 @@ hunks), `research/upstream-guard-specs.md` (guards + enablement sequence).
   `low_latency_gemm.py` — 7-row verify would fall back to slow cuBLAS paths;
   implement or find the fork's equivalent) and 0007 QSA raw-ring widening
   (`qsa_ring_capacity()`, span=compress_ratio+k; cr=4 fits via widening ≤2×).
-- **0011 context-aware sparse head**[16] — P2, **measured on this exact model +
+- **0011 context-aware sparse head**[16] — **DONE 2026-11-19 (P-11), KEPT.**
+  Measured: Dutch prose +19%, reasoning +22%, prose +5%, English structured
+  −2% (acceptance already ~99% there — the recall gain has nothing to buy;
+  kept for the owner's multilingual traffic). NVFP4 rows + fp8 Triton scorer;
+  three fork-drift kernel fixes (PROVENANCE P-11). Needles PASS @21.7k/100.9k.
+  Upstream measurement on this exact model +
   MTP on a DGX Spark: +13.8% c1 (BF16 rows), +23.3% (NVFP4 rows); draft recall
   94.7→99.2%, multilingual 64.8→88.6%**[24]. Mechanism: static 32,766 ids
   (literally 0..32765, BPE-merge-order prefix, +EOS → 32,768 rows) + 16,384

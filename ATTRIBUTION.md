@@ -34,6 +34,22 @@ slice**, FP8 drafter experts, QSA index sharing. Counting decode: **75.9 tok/s**
 | chat | 55.0 | 49.2 | −10.5% (known recipe trade) |
 | 4-stream aggregate | 87.0 | 87.0 | flat (fallback depth 3 by design) |
 
+**+ P2 context-aware NVFP4 draft head (FINAL config, warm 2nd runs):**
+
+| workload | swift-prod | FINAL swift-fs | total gain |
+|---|---|---|---|
+| counting | 57.6 | 93.9 | **+63%** |
+| code | 57.1 | 78.3 | **+37%** |
+| prose | 32.4 | 40.3 | **+24%** |
+| reasoning | 101.1 | 151.3 | **+50%** |
+| chat | 39.2 | 46.6 | **+19%** |
+| 4-stream aggregate | 79.7 | 93.4 | **+17%** |
+| Dutch prose (probe) | — | 33.1 | +19% vs P1 (27.7) |
+
+Gates: arithmetic PASS (stream + non-stream), needles PASS @21,704 and
+@100,904 prompt tokens. Run-to-run variance on chat/conc4 is ±10%; counting
+and code are stable (±2%).
+
 Gates: arithmetic PASS (non-stream + 3/3 stream), needle-in-haystack PASS at
 21,704 prompt tokens (validates the widened QSA ring under speculation).
 Early-stop mechanism confirmed live: per-position accepted-token counts decay
@@ -149,6 +165,26 @@ Measured cost: prose −13%, chat −10.5% (per-step readback serialization +
 short rounds) — the same trade the recipe reports; kept because the target
 workloads (code/structured, ≥100 tok/s) gain 8.6–26% and quality is untouched.
 
+## Gain 5 — context-aware NVFP4 draft head (P2: Dutch +19%, reasoning +22%, English structured −2%)
+
+Port of recipe patches 0011 (upstream vllm#59740)[16] + 0014 (per-batch head
+gate), implemented 2026-11-19 (`recipe/patches/P-11_port_context_head.py` +
+`final/` kernel-drift fixes). Mechanism: the draft head computes exact logits
+for 32,768 static rows (BPE-merge-order prefix 0..32765 + EOS, NVFP4
+weight-only) plus 16,384 rows **picked per draft token by context**: a
+rank-256 SVD-basis scorer (fp8, Triton scaled-mm) ranks all ~215k remaining
+rows, the best 16,384 get exact NVFP4 gather-GEMV logits, scattered into a
+full-vocab tensor that is −inf elsewhere. Batch ≥2 keeps the int4 65k slice
+(0014 gate). Lossless: the target verifies with the full bf16 vocabulary.
+Measured on this exact model upstream: +13.8% c1 (BF16 rows) / +23.3%
+(NVFP4), multilingual draft recall 64.8→88.6%[24]. On our suite the English
+structured gain did NOT materialize (acceptance already ~99% with k=6 +
+confidence-stop — nothing left to buy; head cost ~0.5 ms/draft → −2%), but
+**Dutch prose +19%, Dutch code +4%, reasoning +22%, prose +5%** — kept for
+the owner's multilingual traffic. Three fork-drift kernel fixes were needed
+(Humming fp8 import gap → forced Triton kernel; fp4-marlin 19-arg call site;
+marlin workspace allocation) — documented in PROVENANCE P-11.
+
 ## Enablers — bring-up surgery (0 direct tok/s, but nothing runs without them)
 
 All **original work** (ported where noted from the prod iter6d reference image),
@@ -223,3 +259,4 @@ draft-head levers act on.
 [15] https://github.com/vllm-project/vllm/pull/60068 — vLLM #60068 adaptive drafter early-stop (confidence stop)
 [16] https://github.com/vllm-project/vllm/pull/59740 — vLLM #59740 FR-Spec context-aware sparse draft head
 [20] https://github.com/vllm-project/vllm/pull/59973 — vLLM #59973 NVFP4 draft lm_head
+[24] https://github.com/vllm-project/vllm/issues/67220 — vLLM #67220 context-aware sparse head MEASURED on Qwen3.8-Flash-Next+MTP on DGX Spark

@@ -57,7 +57,7 @@ ARGS=(
 if [[ "${SPEC:-0}" == "1" ]]; then
   ARGS+=(
     --speculative-config
-    '{"method":"mtp","num_speculative_tokens":3,"rejection_sample_method":"block","draft_sample_method":"probabilistic","truncate_acceptance_at_stop":true,"disable_eagle_block_drop":true,"index_share_for_mtp_iteration":true}'
+    '{"method":"mtp","num_speculative_tokens":6,"rejection_sample_method":"block","draft_sample_method":"probabilistic","truncate_acceptance_at_stop":true,"disable_eagle_block_drop":true,"index_share_for_mtp_iteration":true,"draft_confidence_threshold":0.7,"draft_confidence_fallback_depth":3,"draft_token_map":"/model/draft-token-map-32k.json","draft_token_map_dynamic_rows":16384,"draft_token_map_dynamic_rank":256,"draft_token_map_quantization":"nvfp4"}'
   )
 fi
 

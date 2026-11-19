@@ -100,6 +100,47 @@ All 9 files md5-verified inside image `flashstates-spark:dev`
 (sha256:18890ba3…) at the exact COPY destination. Launcher:
 `serve-flashstates.sh.bak-pre-cs` is the rollback (k=3 run-1 config).
 
+## P-11 — context-aware sparse draft head (recipe 0011/0014, vllm#59740) — 2026-11-19
+
+`P-11_port_context_head.py` installs `draft_vocab.py` (649 lines extracted
+verbatim from the recipe patch) + 4 config fields + validator + `mtp.py`
+token-map branch with the 0014 batch gate (rows==1 → context head; larger
+batches/prefill drafting → int4 65k slice) + `draft_token_map_head()` BF16-copy
+hook + load hook in `load_eagle_model`. Static map = recipe
+`draft-token-maps.json` (ids 0..32765, +EOS → 32,768 rows), shipped at
+`/models/swift-1.5-gb10/draft-token-map-32k.json`. Config: dynamic_rows=16384,
+rank=256, quantization=nvfp4.
+
+**Three fork-drift kernel fixes were required** (final patched modules in
+`final/`, apply over the port script's output):
+1. `draft_vocab.py` `_Rows` fp8 branch: the W8A16 selector picks the Humming
+   kernel, whose `prepare_and_transform_humming_tensors` import is absent in
+   this fork → force `TritonFP8ScaledMMLinearKernel` (self-contained, supports
+   per-channel weights + per-tensor dynamic activations). Scorer stays fp8
+   per the recipe (ranking survives fp8; a bf16 scorer variant was measured
+   first: +55 MB/draft cost, worse chat/reason).
+2. `marlin_utils_fp4.py::apply_fp4_marlin_linear`: base-v0.33 call site missed
+   the DGX 19-arg `marlin_gemm` schema → add empty numel-0 int32 `g_idx`/`perm`
+   after `b_zeros` + `is_k_full=True` (same convention as the P-02 graft).
+3. `kernels/linear/nvfp4/marlin.py`: base kernel passed `workspace=None`; the
+   DGX-compiled marlin requires ≥48 elems → allocate
+   `marlin_make_workspace_new(device)` once in `process_weights_after_loading`,
+   pass it in `apply_weights`.
+
+**Measured (warm 2nd runs):** vs P1 (k=6+confidence-stop, int4 slice):
+counting 93.9 vs 95.8 (−2%), code 78.3 vs 79.5 (−1.5%), prose 40.3 vs 38.4
+(+5%), reason 151.3 vs 123.6 (+22%), chat 46.6 vs 49.2/44.0 (within run
+variance), conc4 93.4 vs 87.0/81.3 (variance). **Multilingual (the reason it
+was kept): Dutch prose 33.1 vs 27.7 (+19%), Dutch code 41.3 vs 39.7 (+4%),
+Spanish flat** — consistent with #67220's multilingual recall 64.8→88.6% on
+this exact model. English structured acceptance was already ~99% (counting
+acc 6.92/7), so the head's recall gain has nothing left to buy there; the
+~0.5 ms/draft head cost shows up as −2%. KEPT for the multilingual + reasoning
+wins (owner is a Dutch speaker); lossless either way. Gates: arithmetic PASS,
+needles PASS @21,704 and @100,904 prompt tokens. Rollback:
+`serve-flashstates.sh.bak-pre-dv` (P1 config; code stays baked, dormant
+without the config fields).
+
 ## Verification pattern (every fix)
 
 1. `ast.parse` + `py_compile` the edited file.
