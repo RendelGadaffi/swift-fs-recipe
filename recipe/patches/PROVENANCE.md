@@ -64,6 +64,42 @@ MoE unavailable; a slower fallback would eat the gain — A/B kept it).
 `serve-flashstates.sh.bak-prethroughput` (preserves the failed config as
 `.bak-run4-hung`). Verified config = the one in `recipe/serve-flashstates.sh`.
 
+## P-10 — confidence-stop + k=6 port (recipe patch 0008, vllm#60068) — 2026-11-19
+
+`P-10_port_confidence_stop.py` (RECON/APPLY modes) + `P-10b_fix_ring_insert.py`
+(decorator-aware re-insert of the ring function after the first pass landed it
+between a decorator and its class). Ports, lossless by construction (trimming
+only removes proposals; the target verifies every emitted token):
+
+- new `v1/worker/gpu/spec_decode/confidence_stop.py` (DraftConfidenceStop,
+  graph-safe alive-chain + pinned readback, per-slot verifiable-draft counts);
+- `config/speculative.py`: `draft_confidence_threshold` /
+  `draft_confidence_fallback_depth` fields; `config/vllm.py`:
+  `_verify_draft_confidence_threshold` validator (SM121 + MRV2 + method gates,
+  exclusivity with adaptive verification / dynamic-K / local-argmax /
+  parallel drafting);
+- base speculator: ctor + `sample_draft` confidence update (before sampling
+  scales logits); AR speculator (`target_dependent_ar`): round decision
+  (single req → early-stop; >1 req → fallback depth; structured output → full
+  depth), per-step `should_continue`/`step_launched`/`end_round`, fused decode
+  path disabled under confidence-stop;
+- `model_runner.py`: verify-trim of scheduled drafts to the last round's
+  verifiable count. Trimmed placeholders roll back via the scheduler's
+  output-derived `num_rejected = num_draft_tokens - num_accepted`
+  (scheduler.py ~2567) — verified, no extra plumbing needed. Metrics caveat:
+  aggregate acceptance is reported vs scheduled drafts (lower bound when
+  early-stop fires); per-position detailed histograms still show the trim;
+- `cudagraph_utils.py`: capture per-length single-request decode graphs
+  (2..k+1), fallback+1 and max captured for all batch sizes;
+- enablers: 0007 `qsa_ring_capacity` widening (cr=4, k=6, bs=1568: 12→16 rows,
+  scheduler LCM unchanged) and 0009 skinny-GEMM row-gap fill
+  (`QWEN38NEXT_GEMM_PLANS`, `QWEN38_SKINNY_FILL=0` escape hatch) so 2..7-row
+  verify GEMMs keep SM121 plans instead of cuBLAS fallback.
+
+All 9 files md5-verified inside image `flashstates-spark:dev`
+(sha256:18890ba3…) at the exact COPY destination. Launcher:
+`serve-flashstates.sh.bak-pre-cs` is the rollback (k=3 run-1 config).
+
 ## Verification pattern (every fix)
 
 1. `ast.parse` + `py_compile` the edited file.
