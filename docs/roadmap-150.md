@@ -14,16 +14,16 @@ confidence-stop** (stop when drafter top-1 prob < 0.7; k=3 at batch ≥2), plus 
 **context-aware sparse draft head** (32,766 fixed ids + 16,384 rows chosen per
 context). Patches vendored in `research/upstream-recipe/`:
 
-- **0008 confidence-stop** (upstream vllm#60068)[15]: early-stop the draft loop
+- **0008 confidence-stop**[15] (upstream vllm#60068): early-stop the draft loop
   on low confidence — deeper k on easy positions, no wasted drafts on hard ones.
   Our fork lacks it; the speculator already tracks `draft_token_confidence_probs`
   (the hook exists). Port spec: `research/recipe-patches-spec.md` (in progress).
-- **0011 context-aware sparse head** (vllm#59740)[16]: per-context row selection
+- **0011 context-aware sparse head**[16] (vllm#59740): per-context row selection
   lifts acceptance on real text beyond a static slice. Our fork has only the
   static 65k slice.
 - **0014 draft-head-per-batch**: k and head variant switch with batch size
   (single-stream k=6 + sparse head; batch k=3 + 65k slice).
-- **0010 RecoverSSM for Qwen GDN** (vllm#58863)[17]: conv/state rollback for
+- **0010 RecoverSSM for Qwen GDN**[17] (vllm#58863): conv/state rollback for
   rejected drafts — enables deeper speculation without state-corruption cost.
   Fork has RecoverSSM for kimi_k3/glm5next only; port needed.
 - **0009 skinny-gemm-rows**: tuned GEMV launch tables; bf16 cuBLAS GEMV runs at
@@ -109,4 +109,7 @@ equivalence after ANY graph/state change; bench twice, keep the second.
 [12] https://github.com/vllm-project/vllm/pull/51008 — vLLM #51008 uniform FULL capture eliminates eager GDN
 [13] https://github.com/vllm-project/vllm/issues/53051 — vLLM #53051 prefill misdispatch into spec FULL graph skips GDN state writes
 [14] https://github.com/vllm-project/vllm/issues/49010 — vLLM #49010 FULL+MTP GDN state corruption via XQA sm120
+[15] https://github.com/vllm-project/vllm/pull/60068 — vLLM #60068 adaptive drafter early-stop (confidence stop)
+[16] https://github.com/vllm-project/vllm/pull/59740 — vLLM #59740 FR-Spec context-aware sparse draft head
+[17] https://github.com/vllm-project/vllm/pull/58863 — vLLM #58863 RecoverSSM GDN+PLE conv rollback
 [18] https://github.com/vllm-project/vllm/pull/45258 — vLLM #45258 drafter-chain FULL capture RFC
