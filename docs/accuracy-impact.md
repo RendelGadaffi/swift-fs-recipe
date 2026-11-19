@@ -46,7 +46,13 @@ Verified from shard headers + config + producer README:
   Reasoning benchmarks may not surface long-tail/multilingual/rare-n-gram
   degradation. The recipe's troubleshooting names a **"PLE scale trap"**
   (fluent but wrong answers) — scale-application bug class, distinct from
-  quantization fidelity; details pending (research in flight).
+  quantization fidelity. **Verified CLOSED in our fork (2026-11-19):**
+  `ple_layer.py::_dequantize_embeddings` (line ~626) multiplies gathered fp8
+  rows by `weight_scale` (with `_offload_weight_scale` fallback for the mmap
+  path) and RAISES if the scale is missing or on the wrong device; applied in
+  forward at line ~1193. The recipe's own serve config additionally uses fp8
+  KV (skip-layers 48) + bf16 GDN state — quality trades excluded here by the
+  owner rule; we keep bf16 KV + fp32 state.
 - **Candidate upgrade (O4): int8 per-row-scaled repack.** Same 51.2 GB
   footprint (int8 = 1 B/dim) + ~640 MB bf16 row scales → Q8-class fidelity,
   ABOVE the Q6 threshold, zero memory cost vs fp8. Requires the bf16 source

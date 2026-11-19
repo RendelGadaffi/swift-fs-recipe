@@ -1,0 +1,521 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "id": 1,
+      "url": "https://huggingface.co/blog/lujangusface/tw-eagle3-qwen3-coder-next",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 2,
+      "url": "https://arxiv.org/abs/2602.06036",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 3,
+      "url": "https://github.com/vllm-project/vllm/issues/41190",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 4,
+      "url": "https://sgl-project.github.io/SpecForge/concepts/EAGLE3.html",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 5,
+      "url": "https://sgl-project.github.io/SpecForge",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 6,
+      "url": "https://sgl-project.github.io/SpecForge/basic_usage/training.html",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 7,
+      "url": "https://rocm.docs.amd.com/projects/ai-developer-hub/en/latest/notebooks/pretrain/SpecForge_SGlang.html",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 8,
+      "url": "https://sgl-project.github.io/SpecForge/examples/llama3-eagle3-offline.html",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 9,
+      "url": "https://docs.sglang.io/docs/advanced_features/speculative_decoding",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 10,
+      "url": "https://github.com/vllm-project/vllm/issues/42084",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 11,
+      "url": "https://github.com/vllm-project/vllm/pull/40898",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 12,
+      "url": "https://arxiv.org/html/2310.07177",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 13,
+      "url": "https://ar5iv.labs.arxiv.org/html/2510.05421",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 14,
+      "url": "https://arxiv.org/html/2510.26475v1",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 15,
+      "url": "https://proceedings.neurips.cc/paper_files/paper/2025/file/801a6708014185e951a95108b8cc8349-Paper-Conference.pdf",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 16,
+      "url": "https://arxiv.org/pdf/2503.07807",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 17,
+      "url": "https://arxiv.org/html/2502.14856",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 18,
+      "url": "https://arxiv.org/html/2602.13836v2",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 19,
+      "url": "https://arxiv.org/html/2510.13847v1",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 20,
+      "url": "https://arxiv.org/html/2603.05210",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 21,
+      "url": "https://ar5iv.labs.arxiv.org/html/2503.01840",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 22,
+      "url": "https://github.com/sgl-project/SpecForge/blob/main/examples/configs/README.md",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 23,
+      "url": "https://huggingface.co/thoughtworks/Qwen3-Coder-Next-Eagle3",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 24,
+      "url": "https://developer.nvidia.com/blog/co-designing-ai-models-using-speculative-decoding-for-faster-llm-inference",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 25,
+      "url": "https://developer.nvidia.com/blog/an-introduction-to-speculative-decoding-for-reducing-latency-in-ai-inference",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 26,
+      "url": "https://github.com/NVIDIA/Model-Optimizer/tree/main/examples/speculative_decoding",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 27,
+      "url": "https://nvidia.github.io/TensorRT-LLM/latest/features/speculative-decoding.html",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 28,
+      "url": "https://nvidia.github.io/TensorRT-LLM/1.4.0rc0/llm-api/reference/SaveHiddenStatesDecodingConfig.html",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 29,
+      "url": "https://github.com/vllm-project/vllm/releases",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 30,
+      "url": "https://inco.ai/blog/dflash2",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 31,
+      "url": "https://github.com/z-lab/dflash/issues",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 32,
+      "url": "https://github.com/z-lab/dflash/issues/172",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 33,
+      "url": "https://github.com/z-lab/dflash/pull/178",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 34,
+      "url": "https://github.com/z-lab/dflash/issues/165",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 35,
+      "url": "https://github.com/z-lab/dflash/issues/176",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 36,
+      "url": "https://github.com/z-lab/dflash/issues/149",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 37,
+      "url": "https://github.com/z-lab/dflash/issues/163",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 38,
+      "url": "https://github.com/z-lab/dflash/issues/160",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 39,
+      "url": "https://github.com/z-lab/dflash/issues/152",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 40,
+      "url": "https://github.com/z-lab/dflash/issues/170",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 41,
+      "url": "https://github.com/vllm-project/vllm/pull/59740",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 42,
+      "url": "https://github.com/vllm-project/vllm/issues/67220",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 43,
+      "url": "https://github.com/vllm-project/vllm/pull/67897",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 44,
+      "url": "https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 45,
+      "url": "https://arxiv.org/html/2602.06036v2",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 46,
+      "url": "https://arxiv.org/html/2310.07177v4",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 47,
+      "url": "https://github.com/LiuXiaoxuanPKU/OSD",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 48,
+      "url": "https://patents.google.com/patent/US20250384043A1/en",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 49,
+      "url": "https://patents.google.com/patent/WO2025227352A1/en",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 50,
+      "url": "https://patents.google.com/patent/US20250245430A1/en",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 51,
+      "url": "https://patents.google.com/patent/US12688235B2/en",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 52,
+      "url": "https://patents.google.com/patent/US20260236763A1/en",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 53,
+      "url": "https://patents.google.com/patent/US20250209355A1/en",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 54,
+      "url": "https://patents.google.com/patent/US20260073287A1/en",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 55,
+      "url": "https://patents.google.com/patent/WO2026050635A1/en",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 56,
+      "url": "https://patents.google.com/patent/CN121835936B/en",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 57,
+      "url": "https://dl.acm.org/doi/full/10.1145/3846171",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 58,
+      "url": "https://arxiv.org/html/2610.01108v2",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 59,
+      "url": "https://ar5iv.labs.arxiv.org/html/2411.10666",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 60,
+      "url": "https://github.com/NeuraLiying/awesome-speculative-decoding",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 61,
+      "url": "https://aclanthology.org/2025.findings-acl.1017.pdf",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 62,
+      "url": "https://github.com/hyx1999/sam-decoding",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 63,
+      "url": "https://sgl-project.github.io/SpecForge/_sources/basic_usage/data_preparation.md",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 64,
+      "url": "https://context7.com/sgl-project/specforge",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 65,
+      "url": "https://github.com/sgl-project/SpecForge/blob/main/scripts/prepare_hidden_states.py",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 66,
+      "url": "https://huggingface.co/z-lab/Muse-Glimmer-30B-DFlash2/raw/main/README.md",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 67,
+      "url": "https://github.com/hxri/dflash2",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 68,
+      "url": "https://developer.nvidia.com/blog/boost-inference-performance-up-to-15x-on-nvidia-blackwell-using-dflash-speculative-decoding",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 69,
+      "url": "https://developers.googleblog.com/supercharging-llm-inference-on-google-tpus-achieving-3x-speedups-with-diffusion-style-speculative-decoding",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 70,
+      "url": "https://arxiv.org/abs/2605.29707",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 71,
+      "url": "https://arxiv.org/abs/2607.05147",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 72,
+      "url": "https://github.com/vllm-project/vllm/pull/48245",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 73,
+      "url": "https://github.com/vllm-project/vllm/pull/49620",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 74,
+      "url": "https://github.com/vllm-project/vllm/releases/tag/v0.31.0",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 75,
+      "url": "https://docs.nvidia.com/dgx/dgx-spark/hardware.html",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 76,
+      "url": "https://www.nvidia.com/en-us/products/workstations/dgx-spark",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 77,
+      "url": "https://arxiv.org/html/2510.05421",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 78,
+      "url": "https://proceedings.mlsys.org/paper_files/paper/2026/file/dcb38c6ad7911842ab31081be9540b89-Paper-Conference.pdf",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 79,
+      "url": "https://github.com/vllm-project/vllm/issues/58578",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 80,
+      "url": "https://github.com/tails-mpt/sglang",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 81,
+      "url": "https://github.com/tails-mpt/SpecForge",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 82,
+      "url": "https://github.com/sgl-project/SpecForge/blob/main/specforge/config/draft/presets/qwen3-next-80b-a3b-eagle3.yaml",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 83,
+      "url": "https://github.com/sgl-project/SpecForge/blob/main/specforge/config/draft/presets/qwen3.8-27b-dflash2.yaml",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 84,
+      "url": "https://github.com/sgl-project/SpecForge/tree/main/specforge/config/draft/presets",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 85,
+      "url": "https://arxiv.org/abs/2604.14682",
+      "title": "",
+      "accessed": "2026-11-19"
+    },
+    {
+      "id": 86,
+      "url": "https://mlsys.org/virtual/2026/oral/3836",
+      "title": "",
+      "accessed": "2026-11-19"
+    }
+  ]
+}
