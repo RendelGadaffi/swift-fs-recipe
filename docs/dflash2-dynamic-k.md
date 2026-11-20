@@ -2,7 +2,7 @@
 
 Status: **PORTED, UNMEASURED** (2026-11-20). Config arm ships behind
 `DYNAMIC_K=1` in `recipe/serve-flashstates-dflash.sh`; draft-side arm is
-`recipe/patches/P-14_dflash_dynamic_k.py` (apply to the serve tree, rebuild,
+`recipe/patches/P-18_dflash_dynamic_k.py` (apply to the serve tree, rebuild,
 then bench). Default launches are unchanged.
 
 ## The problem (measured, P-12)
@@ -83,7 +83,7 @@ the static depth and uses it at runtime; capture passes
 
 ## P-14: make the block width follow the scheduler's k
 
-`recipe/patches/P-14_dflash_dynamic_k.py` (22 edits, 4 files, stdlib-only,
+`recipe/patches/P-18_dflash_dynamic_k.py` (22 edits, 4 files, stdlib-only,
 idempotent, `.bak-20261120-dynk` backups, `ast.parse` + `py_compile`):
 
 - `dflash/speculator.py` — `propose` derives `k = clamp(num_speculative_tokens,

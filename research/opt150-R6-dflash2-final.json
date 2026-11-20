@@ -1,0 +1,57 @@
+{
+ "task": "DFlash2 block-drafter research on Swift-Qwen3.8-Flash-Next / FlashStates vLLM v0.33 (DGX Spark GB10): ground the live k=7 results, explain the prose/conc4 regression vs confidence-stop MTP from fork code, and rank fixes. Interpretation note: original question text was not visible in this correction turn; report covers every element of the supplied task context.",
+ "headline": "DFlash2 k=7 is a structured-text win (counting 114.0 tok/s, +21% vs MTP-final; code 99.9, +28%) and a prose/conc4 loss (-21% / -24%). The loss is NOT draft quality: prose acceptance is higher than confidence-stop MTP (2.19 vs 1.87 tokens/cycle). It is pure cycle cost: the block always pays full depth (69.0 ms/cycle vs 48.6 ms), and the fork hard-blocks confidence-stop for method=dflash at config validation.",
+ "measured": {
+  "source": "bench/results/suite_results.jsonl tags dflash2_k7_2 (warm), cs_k6_2, dv_ctxhead_fp8scorer_2; gates PASS (arithmetic, needles @21,704/@100,904); ATTRIBUTION.md:188-216 Gain 6",
+  "dflash2_k7": {"count": [114.0, 7.943], "code": [99.9, 6.846], "prose": [31.8, 2.195], "reason": [118.4, 4.65], "chat": [45.9, 3.04], "conc4_agg": 71.3, "format": "[tok_s, accept_len_of_8]"},
+  "k_sweep_count": {"k3": 67.6, "k6": 102.6, "k7": 114.0, "cap": "block 8 = checkpoint max; k>=10+prefix crashes (vllm#42084)"},
+  "mtp_final_P2": {"count": 93.9, "code": 78.3, "prose": 40.3, "reason": 151.3, "chat": 46.6, "conc4": 93.4},
+  "mtp_cs_k6_P1": {"count": 95.8, "code": 79.5, "prose": 38.4, "reason": 123.6, "chat": 49.2, "conc4": 87.0}
+ },
+ "computed": {
+  "cycle_ms_acc_over_tps": {"dflash2_k7": {"count": 69.7, "code": 68.5, "prose": 69.0, "reason": 39.3}, "mtp_cs_k6": {"count": 72.2, "prose": 48.6, "reason": 28.2}, "mtp_final": {"prose": 48.7, "reason": 23.3}},
+  "delta_vs_mtp_final_pct": {"count": 21.4, "code": 27.6, "prose": -21.1, "reason": -21.7, "chat": -1.5, "conc4": -23.7},
+  "delta_vs_cs_k6_pct": {"count": 19.0, "code": 25.7, "prose": -17.2, "reason": -4.2, "conc4": -18.0},
+  "key_insight": "Prose: DFlash2 accept 2.195 > MTP-cs 1.867 (+17.6%) yet tok/s -17%: cycle 69.0 vs 48.6 ms (+42%). 82.9% of prose drafts are wasted (221/1295 accepted) but the block forward + 8-row verify is paid every round regardless. Confidence-stop MTP instead terminates rounds early (per-position decay 797/465/303/170/153/144, ATTRIBUTION.md:55-56), so low-confidence traffic buys short cheap cycles.",
+  "open_anomaly": "At identical k=7 full depth, counting cycle 69.7 ms vs reasoning cycle 39.3 ms is unexplained by block structure; needs nsys attribution (PLE-gather misses on numeric tokens / MoE dispatch are speculations, not findings)."
+ },
+ "root_cause_code": [
+  {"claim": "One block forward, no per-step draft loop", "cite": "fork-snapshot/gpu/spec_decode/dflash2/speculator.py:206-245 (_generate_draft: single _run_model, then compute_candidates + selector walk)"},
+  {"claim": "Confidence-stop hook lives only in the autoregressive sample_draft path, which dflash propose bypasses", "cite": "fork-snapshot/gpu/spec_decode/speculator.py:477-479 (confidence_stop.update); dflash/speculator.py:435,494 (propose -> _generate_draft)"},
+  {"claim": "Config HARD-REJECTS draft_confidence_threshold for method=dflash (ValueError), and requires MRV2; also mutually exclusive with dynamic-K and adaptive verification; SM121-only", "cite": "fork-snapshot/config/vllm.py:1109-1135 (_verify_draft_confidence_threshold)"},
+  {"claim": "Block geometry fixed at init: num_query_per_req=1+k; conv block_size=1+num_speculative_tokens; conv position=row%BLOCK_SIZE; FULL-CG uniform_token_count assumes every DFlash step has exactly num_query_per_req tokens", "cite": "dflash/speculator.py:65,564-569; qwen3_dflash2.py:47,256"},
+  {"claim": "Selector walk = fixed num_steps loop over top-k=16 candidates, gumbel-noised argmax keyed by position P-1, realized scores cached for rejection; edge score = unary logit + rank-256 bilinear predecessor/successor match under hidden gate (matches inco.ai formula S_t(a,b)=U_t(b)+<A(a)*H(h_t),B(b)>)", "cite": "dflash2/speculator.py:15-75,111-185; qwen3_dflash2.py:290-358"},
+  {"claim": "2-tap grouped dynamic conv (group 16, base+delta coefficients) before/after each attention and MLP sublayer; Triton kernel, block-local stateless (matches blog: +3% params, +0.7% cycle latency)", "cite": "qwen3_dflash2.py:26-78,170-287"}
+ ],
+ "levers_ranked": [
+  {"rank": 1, "lever": "Keep shipped opt-in routing: DFlash2 for structured single-stream (count/code), MTP+confidence-stop boot default for prose/chat/multilingual/conc4", "status": "already implemented (recipe/serve-flashstates-dflash.sh, SPEC=1 gate)", "evidence": "measured deltas above", "confidence": "high"},
+  {"rank": 2, "lever": "num_speculative_tokens_per_batch_size to shrink k at batch>=2 (targets conc4 -23.7%: verify batch BS*(k+1)=32 rows at k=7 vs 16 at MTP fallback depth 3)", "status": "field exists; dflash IS in the MRv1 dynamic-SD whitelist; V2 truncates drafts centrally; forces PIECEWISE on MRv1+full-CG; disabled under DP", "cite": "config/speculative.py:533-538,2201-2202; config/vllm.py:1137-1194", "risk": "conv block_size and num_query_per_req are baked at init (qwen3_dflash2.py:256, dflash/speculator.py:65) - runtime k shrink may misalign conv block boundaries and break the uniform-token FULL-CG assumption; smoke-test + acceptance/needle gates required before trusting", "confidence": "medium (mechanism verified in code; runtime interaction unverified)"},
+  {"rank": 3, "lever": "FULL cudagraphs (roadmap Phase 2) to attack the ~69 ms cycle vs 23-26 ms roofline floor; DFlash2's fixed uniform query length is FULL-CG-friendly, unlike confidence-stop's variable rounds", "status": "not done; PLE capture-safe staging is the crux", "cite": "docs/roadmap-150.md:64-96; dflash/speculator.py:564-569", "confidence": "medium-high (roadmap research)"},
+  {"rank": 4, "lever": "Verify-trim from selector path confidence: walk already stores realized per-step scores; truncate proposals pre-verify on low-confidence traffic (cannot save the draft forward - already paid; savings bounded by verify-row cost, which on memory-bound GB10 decode may be small - profile first)", "status": "speculated engineering; adaptive-verification hook exists in DFlash2Speculator but manager needs FULL CG + AttentionCGSupport.ALWAYS backends (QSA/GDN/PLE likely rejected) and is exclusive with confidence-stop", "cite": "dflash2/speculator.py:246-251; research/spec-decode-throughput-levers.json rank-4 risk; config/vllm.py:1123-1124", "confidence": "low-medium"},
+  {"rank": 5, "lever": "Do NOT raise k past 7 (block 8 checkpoint max; k>=10+prefix crash vllm#42084); do NOT retry FLy (lossy) or fp8-KV (accuracy rule)", "cite": "ATTRIBUTION.md:205-207,256-269; docs/roadmap-150.md:157-174", "confidence": "high"}
+ ],
+ "external_sources": [
+  {"url": "https://arxiv.org/abs/2602.06036", "what": "DFlash: Block Diffusion for Flash Speculative Decoding (Chen, Liang, Liu; ICML 2026 camera-ready v2). Abstract: lightweight block-diffusion drafter, single-forward parallel drafting conditioned on target context features, >6x lossless acceleration, up to 2.5x higher speedup than EAGLE-3. Reported (paper claim, not re-measured here)."},
+  {"url": "https://inco.ai/blog/dflash2", "what": "DFlash2 = path selector (top-16 candidates, rank-256 bilinear adjacent-pair score, +2.0M params, +0.6% latency) + 2-tap dynamic grouped conv (+16.5M params, +0.7% latency); together +1.3% cycle latency for +21% acceptance vs DFlash (Qwen3.5-4B mean 4.92->5.97, Table 3); headline 16-25% more output per verify pass. Recall@16 99.5% at pos 0 vs Recall@1 85.4% = selection headroom; suffix decay is a backbone problem the conv fixes locally. Reported."},
+  {"url": "https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2", "what": "Apache-2.0 drafter trained for this exact target (0.6B, 5 layers, hidden 2560, block max 8, selector_top_k 16, selector_rank 256, conv 2-tap group 16, sliding_window 2048 non-causal, target features = HC-stream-mean of completed layer outputs [5,15,25,35,45], mask_token 248077). Config per task context + ATTRIBUTION.md:190-193."},
+  {"url": "https://github.com/vllm-project/vllm/issues/42084", "what": "DFlash Spark crash k>=10 + prefix (cited via ATTRIBUTION.md:295)"},
+  {"url": "https://github.com/z-lab/dflash/issues/172", "what": "GDN-state rollback lossy in HF loop - does NOT reproduce in this fork's verify path; needles PASS @21.7k/100.9k (ATTRIBUTION.md:202-204)"},
+  {"url": "https://github.com/vllm-project/vllm/pull/60068", "what": "upstream confidence-stop (ported as P-10); fork gate restricts it to mtp/eagle/eagle3 + MRV2"}
+ ],
+ "files_created": ["/home/sandbox/research/dflash2-regression-report.json (full report incl. work_log)", "/home/sandbox/research/dflash2-final.json (this deliverable)"],
+ "files_modified": [],
+ "issues": [
+  "Original delegated question text not visible in this correction turn - report scoped to the supplied context elements.",
+  "read_file dedup refused re-reads of previously-read files; worked around via execute_code open().",
+  "No service changes / ssh / pip per constraints; dynamic-K x DFlash2 conv interaction and the count-vs-reason cycle anomaly remain unverified (need live smoke test / nsys, out of scope)."
+ ],
+ "labels": "measured = suite_results.jsonl + ATTRIBUTION gates; computed = cycle/delta arithmetic here; reported = paper/blog/repo-doc claims; speculated = rank-4 lever and anomaly hypotheses.",
+ "constraints_compliance": "no ssh, no service changes, no pip installs; web = 2 extracts (arxiv.org/abs/2602.06036, inco.ai/blog/dflash2), 0 searches; open-access only",
+ "_parent_status_2026_11_20": {
+  "provenance": "Verbatim from the consolidated delegation batch delivery (deleg_b3971f26 task 5/7); the individual transcript log truncated these lines, so the earlier opt150-R6-reconstruction.md was fragment-based. This file supersedes it as the primary record.",
+  "lever_2_status": "PORTED by I2 as the dynamic-k patch (commit 37af198, 22 edits, 42 offline checks, DYNAMIC_K=1 opt-in schedule [[1,1,7],[2,10,3]]); renamed P-18 to resolve the P-14 numbering collision. UNMEASURED - needs GPU window.",
+  "lever_3_status": "SHIPPED as P-15/P-15b + FULL_AND_PIECEWISE flip: byte-equivalence PASS, counting 124.2->125.7 (+1.5%, NOT the roofline projection). nsys counting-only: GPU kernels ~34ms of 63ms cycle, ~29ms GPU idle dominated by a 4.3ms verify->draft CPU gap (CatArrayBatchedCopy -> triton_poi_fused_repeat_0). The 150 path continues via that gap fix + P-16 fp8 target head (baked, env off, GSM8K-battery gated) + P-17 deferred GDN state commit (designed, bitwise-lossless).",
+  "open_anomaly_resolution": "count-vs-reason cycle gap (69.7 vs 39.3ms) attributed post-hoc: PLE n-gram lookups are content-addressed (counting hits the table differently) + the inter-phase CPU gap; see spark-serve-ops references/spec-cycle-attribution.md and the nsys trace analysis (bench/nsys_gaps.py).",
+  "lever_4_note": "adaptive verify-trim remains unimplemented; confidence-stop hard-reject for dflash confirmed at config/vllm.py:1109-1135 - any confidence-adaptive depth needs a validator change plus the trim plumbing, secondary to the gap fix."
+ }
+}

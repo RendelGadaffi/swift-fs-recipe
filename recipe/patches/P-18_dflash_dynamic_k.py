@@ -53,7 +53,7 @@ bench/suite.py (tags dflash2_dynk_1/2, keep second run) against dflash2_k7_2
 needles @21.7k/100.9k, counting text exact. See docs/dflash2-dynamic-k.md.
 
 Usage:
-  python3 P-14_dflash_dynamic_k.py [--root /path/to/serve_tree/vllm] [--check]
+  python3 P-18_dflash_dynamic_k.py [--root /path/to/serve_tree/vllm] [--check]
   --check: verify anchors only, write nothing.
 Idempotent: files already carrying the P-14 marker are skipped.
 """

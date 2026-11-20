@@ -190,9 +190,9 @@ code ~100 flat, reason 148–181, needles PASS @21.7k/100.9k. KEPT for the
 opt-in structured mode; MTP boot default untouched. Rollback: remove the 4
 draft_token_map* fields from serve-flashstates-dflash.sh (.bak-pre-dvdf).
 
-## P-14 — DFlash2 per-batch-size k (dynamic SD, draft-side) — 2026-11-20 — UNMEASURED
+## P-18 — DFlash2 per-batch-size k (dynamic SD, draft-side) — 2026-11-20 — UNMEASURED
 
-`P-14_dflash_dynamic_k.py` makes the DFlash/DFlash2 block width follow the
+`P-18_dflash_dynamic_k.py` makes the DFlash/DFlash2 block width follow the
 scheduler's per-batch-size k (`num_speculative_tokens_per_batch_size`,
 inclusive `(start, end, k)` ranges). Motivation: k7/block-8 counting 114.0
 solo but conc4 71.3; static k3 conc4 83.5 — full blocks waste draft+verify
@@ -222,8 +222,8 @@ extra rows harmless). Lossless: rejection sampling untouched; k-width block
 Launcher: `serve-flashstates-dflash.sh` gains opt-in `DYNAMIC_K=1` (default
 spec JSON byte-identical): schedule `[[1,1,7],[2,10,3]]` (batch 1 -> k7,
 batch >=2 -> k3; `num_speculative_tokens` stays 7 = max/ring/clamp),
-overridable via `DYNAMIC_K_SCHEDULE`. Works without P-14 baked (arm A:
-verify-only truncation on V2); with P-14, draft narrows too (arm B).
+overridable via `DYNAMIC_K_SCHEDULE`. Works without P-18 baked (arm A:
+verify-only truncation on V2); with P-18, draft narrows too (arm B).
 
 Composes with P-13 (context head, KEPT): its gate is rows==1 or
 rows==num_speculative_tokens (static 7) on the flattened (num_reqs, k) head
@@ -231,7 +231,8 @@ call. Batch-1 k7 -> rows 7 -> context head stays active (solo 120.6
 preserved); batch >=2 k3 -> rows != 7 -> shared bf16 head, exactly P-13's
 measured design. Rows are fixed per captured tier graph, so no
 capture/replay branch flip. (ID note: this port was briefly committed as a
-second P-13 in 6bbcccc; renamed P-14 to keep one id per port.)
+second P-13 in 6bbcccc; I2 renamed it P-14, then the parent renamed it
+P-18 on 2026-11-20 because the fp8-drafter port already held P-14.)
 
 Offline verification (sandbox, stdlib only): port applied to a snapshot copy
 — `--check` + apply + idempotent rerun OK, `ast.parse`/`py_compile` pass;
