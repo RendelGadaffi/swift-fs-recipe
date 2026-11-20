@@ -1,0 +1,91 @@
+=== compilation.py (1572 lines) gate candidates ===
+60:     PIECEWISE = 1
+63:     FULL_AND_PIECEWISE = (FULL, PIECEWISE)
+81:         if self == CUDAGraphMode.PIECEWISE:
+83:         if self == CUDAGraphMode.FULL_AND_PIECEWISE:
+91:         return self.max_cudagraph_mode() == CUDAGraphMode.FULL
+502:     splitting_ops: list[str] | None = None
+507:     - When use_inductor_graph_partition=False (default):
+512:     - When use_inductor_graph_partition=True:
+610:     cudagraph_mode: CUDAGraphMode = None  # type: ignore[assignment]
+640:     compilation (mode=VLLM_COMPILE and non-empty splitting_ops), full
+672:     use_inductor_graph_partition: bool = None  # type: ignore[assignment]
+873:     @field_validator("cudagraph_mode", mode="before")
+1004:         if self.use_inductor_graph_partition and not is_torch_equal_or_newer(
+1010:                 "use_inductor_graph_partition=False instead."
+1168:             if self.splitting_ops is None:
+1169:                 self.splitting_ops = []
+1172:         if self.pass_config.fuse_attn_quant and not self.use_inductor_graph_partition:
+1175:             if self.splitting_ops is None:
+1184:                 self.splitting_ops = list(self._attention_ops)
+1191:                 if not self.use_inductor_graph_partition:
+1212:                     self.splitting_ops.append("vllm::unified_kv_cache_update")
+1213:                     self.splitting_ops.append("vllm::unified_mla_kv_cache_update")
+1215:             elif len(self.splitting_ops) == 0:
+1217:                     self.cudagraph_mode == CUDAGraphMode.PIECEWISE
+1218:                     or self.cudagraph_mode == CUDAGraphMode.FULL_AND_PIECEWISE
+
+=== config/vllm.py PIECEWISE/cudagraph_mode lines ===
+125:         # FULL_AND_PIECEWISE then dies at capture unless breakable CUDA
+269:         "cudagraph_mode": CUDAGraphMode.NONE,
+290:         "cudagraph_mode": CUDAGraphMode.PIECEWISE,
+311:         "cudagraph_mode": CUDAGraphMode.FULL_AND_PIECEWISE,
+332:         "cudagraph_mode": CUDAGraphMode.FULL_AND_PIECEWISE,
+726:             and self.compilation_config.cudagraph_mode != CUDAGraphMode.NONE
+1137:     def _maybe_override_dynamic_sd_cudagraph_mode(self) -> None:
+1142:             or not self.compilation_config.cudagraph_mode.has_full_cudagraphs()
+1149:             "length at runtime. Overriding cudagraph_mode from %s to "
+1150:             "PIECEWISE for reliability. Use VLLM_USE_V2_MODEL_RUNNER=1 "
+1152:             self.compilation_config.cudagraph_mode.name,
+1154:         self.compilation_config.cudagraph_mode = CUDAGraphMode.PIECEWISE
+1197:     def _normalize_piecewise_cudagraph_mode(
+1202:             compilation_config.cudagraph_mode.requires_piecewise_compilation()
+1206:             fallback_mode = compilation_config.cudagraph_mode.without_piecewise()
+1210:                 compilation_config.cudagraph_mode,
+1214:             compilation_config.cudagraph_mode = fallback_mode
+1849:             self.compilation_config.cudagraph_mode = CUDAGraphMode.NONE
+1856:                     "-cc.cudagraph_mode=none"
+1862:                     "-cc.mode=none -cc.cudagraph_mode=none and "
+
+=== vllm_ple_mmap.py (739 lines) staging/copy lines ===
+4: (GPU, or pinned host RAM with VLLM_PLE_CPU_OFFLOAD). On a DGX Spark / GX10 the
+108:     ``copy_ple_embedding_shard_`` layout).
+226:             with open(path, "rb", buffering=0) as f:
+242:     the mmap gather into a pinned buffer while the GPU runs layer 0, and the
+258:                                   dtype=torch.uint8, pin_memory=True)
+260:                                  pin_memory=True)
+285:         self.ids_t[base:base + n].copy_(ids.reshape(-1), non_blocking=True)
+384:     def _pinned_buf(self, rows: int, row_bytes: int) -> torch.Tensor | None:
+385:         """Persistent pinned staging buffer for async H2D (grown as needed)."""
+386:         buf = getattr(self, "_pinned", None)
+390:                 buf = torch.empty((cap, row_bytes), dtype=torch.uint8, pin_memory=True)
+393:             self._pinned = buf
+420:         buf = self._pinned_buf(u, table.row_bytes) if ids.device.type == "cuda" else None
+512:         return torch.frombuffer(bytearray(raw[:2]), dtype=torch.float16).clone().squeeze()
+567:         output.copy_(got.view(output.dtype).reshape(output.shape))
+572:         output[: result.shape[0]].copy_(result.to(output.dtype))
+613:         # Run the stock constructor (hash buffers, workspaces, ...) with the
+648:                 self.register_buffer(
+690:                 self.register_buffer(
+719:                      output_buffer=None):
+720:         del hidden_states, output_buffer
+
+=== PARENT RECON ADDENDUM (key findings) ===
+1. config/vllm.py:113-130: default_breakable_cudagraph_architectures() + DEFAULT_BREAKABLE_CUDAGRAPH_ARCHITECTURES
+   — the fork's OWN whole-forward capture mechanism is "breakable CUDA graphs" (VLLM_USE_BREAKABLE_CUDAGRAPH=1),
+   currently forced OFF (=0) in our launchers to get production PIECEWISE. FULL-graphs route may be
+   "make breakable capture survive PLE" rather than vanilla FULL mode. ROCm comment documents
+   FULL_AND_PIECEWISE capture-death pattern for uniform-batch-only attention backends.
+2. vllm_ple_mmap.py:238-300 PrefetchingMmapTable (VLLM_PLE_MMAP_PREFETCH=1, EXPERIMENTAL, off by default):
+   - FIXED allocations at init: rows_t/ids_t = 2 x 131072-row pinned slots (addresses stable!)
+   - worker thread gathers mmap rows into slot while GPU runs layer 0; event-synced job queue
+   - slot ALTERNATES (self._slot ^= 1) — under graph replay the captured slot base is baked in;
+     alternating writes -> replay reads stale slot = THE fixed-address trap, precisely located.
+   - "Dummy/capture runs bypass the hook and fall back to the sync gather" — capture-time behavior
+     is sync CPU gather (preadv inside capture region).
+   - Fix directions: single-slot serialization (cost: prefetch overlap lost), or graph-aware
+     slot pinning + captured memcpy nodes from BOTH slots with runtime slot select outside graph.
+3. config/vllm.py:1137 _maybe_override_dynamic_sd_cudagraph_mode forces PIECEWISE for dynamic SD
+   on MRV1 only (we run MRV2 — not our gate). :1197 _normalize_piecewise_cudagraph_mode.
+4. compilation.py: CUDAGraphMode {NONE,FULL,PIECEWISE,FULL_AND_PIECEWISE}, use_inductor_graph_partition
+   option (torch>=2.9?), splitting_ops auto-population for attention ops (:1168-1218).

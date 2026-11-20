@@ -1,0 +1,220 @@
+{
+ "task": "Roadmap to 150 tok/s structured decode on one DGX Spark (GB10) with eval-gated accuracy (<=1% degradation allowed)",
+ "status": "complete",
+ "baseline": {
+  "source": "owner-provided (measured on box)",
+  "drafter": "DFlash2 (block-diffusion, exact verify => output-lossless by construction)",
+  "counting_tok_s_short_prompts": 114,
+  "cycle_ms": 70,
+  "weight_floor_ms": [
+   23,
+   26
+  ],
+  "implied_accepted_tokens_per_cycle": 7.98,
+  "implied_tau_label": "computed: 114 tok/s x 0.070 s",
+  "older_MTP_baseline_local": {
+   "cycle_ms": 53.9,
+   "counting_tok_s": [
+    74,
+    76
+   ],
+   "code_tau": 3.8,
+   "prose_tau": [
+    2.2,
+    2.4
+   ]
+  }
+ },
+ "gap_analysis": {
+  "overhead_above_weight_floor_ms": [
+   44,
+   47
+  ],
+  "identified_components": [
+   {
+    "item": "PIECEWISE cudagraphs only; GDN/QSA/PLE run outside graphs; ~15.4 ms CPU per pass for 48 eager GDN calls",
+    "label": "published microbench (vllm#51008), transfer to our fork unmeasured"
+   },
+   {
+    "item": "PLE mmap lookup does sync CPU gather (preadv) + H2D copies inside capture region -> blocks FULL-graph capture",
+    "label": "local code recon (vllm_ple_mmap.py)"
+   },
+   {
+    "item": "Fork's breakable-CUDA-graph whole-forward capture (VLLM_USE_BREAKABLE_CUDAGRAPH=1) forced OFF in launchers to get production PIECEWISE",
+    "label": "local code recon (config/vllm.py:113-130)"
+   },
+   {
+    "item": "bf16 lm_head 1.27 GB read per verify ~= 5.3 ms at 240 GB/s (~21% of a 25 ms floor)",
+    "label": "computed"
+   }
+  ],
+  "unattributed_remainder": "draft forwards + piecewise launch/replay overhead + PLE staging latency; needs per-phase profiling on box (not done this session)",
+  "key_trap_located": "PrefetchingMmapTable (VLLM_PLE_MMAP_PREFETCH=1, experimental, off): 2 fixed 131072-row pinned slots alternate (self._slot ^= 1); under graph replay the captured slot base is baked in -> replay reads stale slot. Capture-time runs bypass hook and do sync gather. Fix: single-slot serialization (loses overlap) or graph-aware dual-slot captured memcpy nodes + runtime slot select outside graph."
+ },
+ "recommendations_ranked": [
+  {
+   "rank": 1,
+   "lever": "Graph-safe PLE staging + FULL/breakable cudagraphs (fix alternating-slot trap; keep PLE bytes+scales unchanged)",
+   "expected_effect": "cycle 70 -> 25-30 ms; alone puts counting at 266-319 tok/s and structured at 127-184",
+   "accuracy_risk": "none precision-side (same bytes, same scales); silent-corruption class if staging wrong",
+   "gate": "B0 config/kernel audit + B2 PLE known-answer probes every build; greedy token-match >=99% vs baseline",
+   "evidence": "local recon + computed roofline"
+  },
+  {
+   "rank": 2,
+   "lever": "Enable/verify context-aware sparse lm_head rows (recipe patch 0011 = port of vllm#59740/#67220): static 32k + 16k context-picked rows, exact logits on selected rows, full-vocab target verify",
+   "expected_effect": "cuts the 1.27 GB/verify head read; published +13.8% decode c=1 (BF16 rows) measured on this exact model+box; draft recall 94.7->99.2%",
+   "accuracy_risk": "lossless by construction (target verifies full vocab)",
+   "gate": "B5 acceptance/decode A/B",
+   "evidence": "published on same model+HW (vllm#67220)"
+  },
+  {
+   "rank": 3,
+   "lever": "DFlash2 acceptance ops: per-workload k-schedule + confidence-stop (counting k=6), keep drafter unquantized/bf16",
+   "expected_effect": "counting tau already ~8; code tau ~3.8-4.6 with DFlash2-class head (+0.18..+0.42 tau vs MTP published on same target, GB300)",
+   "accuracy_risk": "draft-side only; acceptance regressions cost throughput not correctness; w4a16 drafter collapsed acceptance 6.25% vs 75% (z-lab#160, M1 Max)",
+   "gate": "B5; PLUS losslessness audits: GDN state rollback on partial acceptance (z-lab#172/PR#178 teacher-forcing divergence test), prefix-cache interaction (z-lab#165), GB10 k>=10+prefix crash (vllm#42084; stay k<=5-6)",
+   "evidence": "published same-target card + local MTP k=6 measurements"
+  },
+  {
+   "rank": 4,
+   "lever": "fp8_e4m3 KV (MTP layer skipped to BF16) ONLY if memory pressure demands",
+   "expected_effect": "long-context capacity 1.84x@32k, 1.00x short (vllm#55196) -> NOT a short-prompt speed lever; SGLang GB10 A/B shows no clear decode winner",
+   "accuracy_risk": "GATED: recipe existence proof GSM8K 99/100 + 131k needle on this model; FA3 accum bug NIAH 91->13% (fixed->89%) does not apply to QSA Triton dequant path IF FP32 accumulation audited; never route QSA KV through trtllm FP8 kernels on sm121",
+   "gate": "B0-B4 full battery; calibrate per-tensor scales if persistent downward shift",
+   "evidence": "published + local recipe clone"
+  },
+  {
+   "rank": 5,
+   "lever": "GDN state bf16 (from fp32)",
+   "expected_effect": "~2x state slots / ~0.46 ms/step state traffic (local estimate) -> concurrency lever, NOT single-stream 150 lever",
+   "accuracy_risk": "GATED: delta-rule per-step rounding compounds; sibling INT8 uniform state collapsed GSM8K 81->41% (vllm#55196); bf16 was the baseline there, not the failure; recipe ships bf16 with 99/100",
+   "gate": "B1-B4 + B6 (state-resume logits equivalence + 32k+ generation drift probe)",
+   "evidence": "published sibling + recipe"
+  },
+  {
+   "rank": 6,
+   "lever": "PLE int8 per-row-scaled repack (optional fidelity upgrade, orthogonal to speed)",
+   "expected_effect": "~4x lower row error than FP8 at same 51.2 GB footprint (+0.64 GB scales); FP8 table is Q5-Q6 class ~2.65% row RMSE (sim)",
+   "accuracy_risk": "upgrade not downgrade; verify Swift-finetune provenance of table first (Qwen-base FP8 vs Swift body = UNVERIFIED)",
+   "gate": "B2 known-answer + B1/B4",
+   "evidence": "local simulation (research/ple_quant_sim_results.txt) + published GGUF quant fidelity"
+  }
+ ],
+ "accuracy_gate_battery": {
+  "owner_thresholds": {
+   "GSM8K_100": ">=98 vs 99 baseline (Wilson CI must overlap)",
+   "needles": "32k AND 128k, 100% retrieval, >=3 depths x >=3 reps",
+   "greedy_token_match": ">=99% vs baseline",
+   "delta_PPL": "<=1% relative on held-out long docs"
+  },
+  "B0": "kernel/config audit: QSA Triton dequant->FP32 accum, no trtllm FP8 path, dense=block-128 W8A8 dynamic act scales, PLE per-table scale applied, MTP KV bf16 pin",
+  "B1": "GSM8K fixed-100 recipe protocol (temp 0.6/top-p 0.95/thinking on)",
+  "B2": "12 arithmetic checks >=11 + PLE known-answer probes exact (catches fluent-but-wrong scale trap)",
+  "B3": "needles 32k/128k",
+  "B4": "long-form PPL 8k-32k windows",
+  "B5": "draft-side: greedy outputs identical + per-position acceptance A/B + tok/s not worse",
+  "B6": "GDN-state: prefix-resume logits equivalence + 32k+ drift probe",
+  "decision_rule": "target-side change needs B0-B4 (+B6 for state) on OUR build; draft-side needs B5 + no throughput regression; existence proofs from recipe justify trying, never shipping"
+ },
+ "projections_tok_s": {
+  "label": "computed from tau/cycle grid (research/roadmap-150-numbers.json + opt150/cycle-math.json)",
+  "counting_tau7.98": {
+   "25ms": 319,
+   "27.5ms": 290,
+   "30ms": 266
+  },
+  "structured_code_tau3.8_4.2_4.6": {
+   "25ms": [
+    152,
+    168,
+    184
+   ],
+   "27.5ms": [
+    138,
+    153,
+    167
+   ],
+   "30ms": [
+    127,
+    140,
+    153
+   ]
+  },
+  "math_reasoning": {
+   "25ms": [
+    124,
+    132,
+    144
+   ],
+   "30ms": [
+    103,
+    110,
+    120
+   ]
+  },
+  "prose": {
+   "25ms": [
+    96,
+    104,
+    120
+   ],
+   "30ms": [
+    80,
+    87,
+    100
+   ]
+  },
+  "tau_needed_for_150": {
+   "23ms": 3.45,
+   "25ms": 3.75,
+   "27.5ms": 4.125,
+   "30ms": 4.5
+  },
+  "cycle_needed_for_150_at_current_counting_tau": "53.2 ms (already below today's 70 ms target gap)"
+ },
+ "verdict_150": {
+  "structured_counting": "REACHABLE. Binding constraint is the 70 ms cycle, not acceptance: counting tau~8 needs only <=53 ms; code tau~3.8-4.6 needs 25-30 ms. FULL/breakable graphs + graph-safe PLE + sparse head rows is the path; no target-precision change required.",
+  "prose": "NOT reachable on published evidence (best same-target DFlash2 MT-Bench tau 2.83 @k=3, GB300); expect 80-120 tok/s. 150 is a structured-workload target.",
+  "accuracy": "150 plan keeps current precision stack (bf16 KV, fp32 GDN state, fp8 dense block-128, bf16 MTP KV, FP8 PLE with scales) -> zero accuracy degradation expected; owner's 1% eval-gated allowance only needed if fp8-KV/bf16-state levers are later adopted for capacity/concurrency."
+ },
+ "files": {
+  "main_dossier": "/home/sandbox/research/roadmap-150-research.md (86-source ledger: roadmap-150-ledger.json)",
+  "computed_tables": [
+   "/home/sandbox/research/roadmap-150-numbers.json",
+   "/home/sandbox/research/opt150/cycle-math.json (new this turn)"
+  ],
+  "code_recon": "/home/sandbox/research/opt150/parent-recon-gates.txt (cudagraph gates + PLE slot trap, with line numbers)",
+  "cached_sources": "/home/sandbox/research/opt150/sources/ (DFlash2 paper arXiv 2602.06036, incoai HF card, inco.ai blog, SpecForge DFlash2 doc)",
+  "accuracy_reviews": [
+   "/home/sandbox/dev/swift-fs-recipe/research/accuracy-kv-state.md (31-source ledger)",
+   "/home/sandbox/dev/swift-fs-recipe/research/accuracy-ple-ngram.md"
+  ],
+  "final_report": "/home/sandbox/research/opt150/final-report.json (this JSON)"
+ },
+ "key_citations": [
+  "https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2",
+  "https://arxiv.org/abs/2602.06036",
+  "https://inco.ai/blog/dflash2",
+  "https://github.com/vllm-project/vllm/issues/67220",
+  "https://github.com/vllm-project/vllm/pull/59740",
+  "https://github.com/vllm-project/vllm/issues/51008",
+  "https://github.com/vllm-project/vllm/issues/42084",
+  "https://github.com/z-lab/dflash/issues/172",
+  "https://github.com/z-lab/dflash/pull/178",
+  "https://github.com/z-lab/dflash/issues/165",
+  "https://github.com/z-lab/dflash/issues/160",
+  "https://github.com/vllm-project/vllm/issues/55196",
+  "https://vllm.ai/blog/2026-04-22-fp8-kvcache",
+  "https://github.com/sgl-project/sglang/issues/36797",
+  "https://raw.githubusercontent.com/salient-data/qwen38-next-dgx-recipe/main/results/2026-10-22-8e2beaa3/quality.json",
+  "https://forums.developer.nvidia.com/t/six-weeks-optimizing-qwen3-8-flash-next-on-one-dgx-spark-67-5-tok-s-median-decode-80-on-structured-work-reproducible-recipe-with-raw-data/385463"
+ ],
+ "issues_and_limits": [
+  "No GPU runs this session (recon + arithmetic only, per constraints): 70 ms cycle breakdown partially unattributed; per-phase profiling on box is the next concrete step.",
+  "DFlash2 acceptance/uplift numbers are GB300/SGLang published; sm_121 + our vLLM fork transfer must be re-measured (drafter quantization/engine sensitivity documented).",
+  "GDN rollback losslessness for DFlash2 on our fork NOT yet audited (z-lab#172-class bug would break exact-verify guarantee) - required before trusting 'lossless' label.",
+  "Web budget consumed in prior turns (86+31 source ledgers on disk); no new searches this turn.",
+  "PLE table provenance (Qwen-base FP8 vs Swift-finetuned body) remains UNVERIFIED - affects fidelity claims, not the speed plan."
+ ]
+}

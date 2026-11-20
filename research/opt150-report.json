@@ -1,0 +1,76 @@
+{
+  "task": "Verify the PIECEWISE-forcing gates and PLE fixed-address staging crux for the 150 tok/s goal; produce a patch-ready FULL_AND_PIECEWISE enablement verdict with file:line evidence",
+  "status": "complete",
+  "verdict": "150 tok/s is reachable on structured/counting workloads via the FULL_AND_PIECEWISE flip WITHOUT hitting the 25 ms roofline: DFlash2 acceptance 7.94 tokens/cycle means 150 tok/s needs cycle <= 52.9 ms, only -16.7 ms (-24%) from the current ~69.6 ms. Removing eager-break Python cost (est. 17-25 ms) is sufficient. The blocking work is PLE capture-safe staging (consume-only + single fixed-address pinned buffer); all config gates and backend declarations already permit the flip.",
+  "key_findings": [
+    {
+      "id": "F1",
+      "finding": "The real spec-decode gate is config/compilation.py:1449-1468: decode FULL + uniform_decode_query_len>1 + min_cg_support < UNIFORM_BATCH forces PIECEWISE (:1460-1462). QSA already declares UNIFORM_BATCH (qwen3_8_flash_next/common/qsa_cache.py:621, nvidia/qsa.py:63, amd/qsa.py:63), so with splitting_ops kept intact the gate resolves FULL_AND_PIECEWISE, not a downgrade.",
+      "label": "verified-source"
+    },
+    {
+      "id": "F2",
+      "finding": "config/vllm.py gates are at :842-860 (_maybe_enable_breakable_cudagraph auto-enables VLLM_USE_BREAKABLE_CUDAGRAPH=1 for Qwen4ExpForConditionalGeneration, listed at :100-109), :1197-1218 (_normalize_piecewise_cudagraph_mode), :1875 and :2015-2017 (call sites). The context's '~1960-2020' region is HiSparse/kv-transfer checks, not a cudagraph gate. :1137-1154 dynamic-SD PIECEWISE override is MRV1-only; we run MRV2. Production launcher forces VLLM_USE_BREAKABLE_CUDAGRAPH=0 (serve-flashstates-dflash.sh) because breakable whole-forward capture dies on PLE CPU copies.",
+      "label": "verified-source"
+    },
+    {
+      "id": "F3",
+      "finding": "Fixed-address trap precisely located: vllm_ple_mmap.py:279 (self._slot ^= 1) alternates two FIXED pinned slot bases allocated at :257-260; consume() at :310-320 issues H2D from rows_t[job.base:...]. A captured copy bakes the capture-time slot base; replay reads the stale slot = silent wrong rows. Sync fallback (:396-430) does blocking D2H + np.unique (data-dependent shapes) + preadv gather - uncapturable. _lookup_impl (:550-575, the vllm::ple_mmap_lookup splitting op) runs eager between PIECEWISE segments on EVERY replay - the structural per-replay Python cost.",
+      "label": "verified-source"
+    },
+    {
+      "id": "F4",
+      "finding": "PLE short-conv is already capture-designed: ple_layer.py:366-383 .item() calls are confined to is_offload_process() (never captured); GPU path uses static max-width buffers; :673 capture-only conv path (no state update); :690 NULL_BLOCK_ID remap for FULL padded rows; :898 explicit full-capture-safety comment. Phase-2 work is audit, not rewrite.",
+      "label": "verified-source (new this session)"
+    },
+    {
+      "id": "F5",
+      "finding": "#53051-class prefill-misdispatch guard confirmed in MRV2 base: gpu/model_runner.py:1399-1411 decode_graph_eligible = not has_prefill (1-token-extension exception), threaded to dispatch at :1424-1428. Missing: #55123-style replay-side classification assert before run_fullgraph (gpu/cudagraph_utils.py:573-586 asserts only mode+membership). run_fullgraph already syncs the offloader before replay (:583-585).",
+      "label": "verified-source"
+    },
+    {
+      "id": "F6",
+      "finding": "Cycle math (computed): DFlash2 114.0 tok/s / 7.94 tokens-per-cycle = 69.6 ms cycle (matches context ~70 ms). Verify weight floor 5.6-6.0 GB at 230-245 GB/s = 22.9-26.1 ms. Residual 43.6-46.8 ms = drafter forward + eager-break Python + sampling (attribution needs nsys). 150 tok/s needs cycle <= 52.9 ms at tau 7.94 (46.7 ms at tau 7.0, 40.0 ms at tau 6.0). Scenarios: remove GDN orchestration only (~11.5 ms, guard-specs scaled microbench) -> 136.5 tok/s; remove 17-25 ms of break Python -> 150.8-177.8 tok/s. The roadmap's 'cycle <= 25 ms for 150' applies to MTP-class tau 3.75, not DFlash2.",
+      "label": "computed from measured inputs"
+    },
+    {
+      "id": "F7",
+      "finding": "MTP discrepancy: context's 93.9 tok/s @ ~84 ms cycle is inconsistent with tau 4.09 (+1 bonus = 5.09 tokens/cycle -> 54.2 ms, matching roadmap ~53 ms). Treat 84 ms as unverified; DFlash2 numbers are self-consistent (114.0 x 69.6 ms = 7.94).",
+      "label": "computed discrepancy flag"
+    }
+  ],
+  "recommended_path": [
+    "1. Land guards G1-G3 from upstream-guard-specs.md Phase 0 on PIECEWISE first (replay-side assert in cudagraph_utils.py run_fullgraph; builder-side GDN/PLE-conv buffer invalidation on prefill builds; trap suite: 4-token trap prompt, state checksums, greedy golden outputs).",
+    "2. PLE staging P1-P5 (the critical path, spec in upstream-guard-specs.md:789-833, code anchors in F3): VLLM_PLE_MMAP_CAPTURE_SAFE=1 consume-only mode (miss=raise, never sync-gather inside FULL); single persistent fixed-address pinned graph_rows staged at prepare_inputs OUTSIDE the graph; double-buffered prefetch stays upstream of it; no np.unique in captured path (gather all n rows in token order); pre-staged zero dummy rows for capture; prefetch on num_tokens_after_padding x 16 heads; no .item()/host-waits/pageable copies in captured region.",
+    "3. Audit GDN core + PLE short-conv + QSA indexer capture-safety (Phases 2-3; mostly verification per F4; GDN/FlashInfer backend CG declarations live outside the snapshot - re-verify on live tree).",
+    "4. Flip -cc.cudagraph_mode=FULL_AND_PIECEWISE; remove NOTHING from splitting_ops initially (mixed/prefill steps stay PIECEWISE and need every break, esp. ple_mmap_lookup and unified_attention_with_output); keep VLLM_USE_BREAKABLE_CUDAGRAPH=0 and --no-enable-flashinfer-autotune; capture sizes n x (k+1) = n x 8 for DFlash2 k=7, max_cudagraph_capture_size >= 80 for max_num_seqs=10; watch KV pool shrink (graph memory, #50780 class).",
+    "5. Gate every step: greedy byte-equivalence vs PIECEWISE golden (PLE rows are exact lookups - any staging bug shows as token divergence), acceptance +/- noise, pf_miss ~ 0 on uniform steps, forced-miss probe raises. Rollback = one flag back to PIECEWISE.",
+    "6. Measure uniform-step p50 separately from mixed-step p50 (nsys); expect ~53 ms cycle -> ~150 tok/s counting/structured. Optional later: cross-layer packed GDN decode, removing GDN/QSA/conv splitting ops for mixed steps (each its own gated change)."
+  ],
+  "risks_ranked": [
+    "1. PLE sync-gather fallback or stale-slot address captured into FULL graph -> silent wrong rows (mitigation: P1-P5 + byte-equivalence gate).",
+    "2. Persistent-buffer staleness (GDN/PLE-conv) if prefill leaks into FULL replay -> silent state loss (mitigation: guards FIRST, F5).",
+    "3. Baked-branch/baked-scalar drift between capture and replay classification (G1 + audit probes).",
+    "4. #49010 XQA sm120 FULL+MTP corruption class: masked-XQA route/persistent mask cache/UNIFORM_BATCH/capture clamp already in base per guard-specs section 2; remaining isolated-stream/fp8 hunks deferred (KV is bf16). XQA workspace contention is perf-only, not corruption.",
+    "5. Graph capture memory shrinks KV pool silently - re-check pool size after flip."
+  ],
+  "external_refs": {
+    "note": "No new web searches this session; prior-research citations carried from recipe repo docs (all URLs verified in earlier sessions per roadmap-150.md Sources).",
+    "vllm_53051": "https://github.com/vllm-project/vllm/issues/53051",
+    "vllm_49010": "https://github.com/vllm-project/vllm/issues/49010",
+    "vllm_51008_superseded": "https://github.com/vllm-project/vllm/pull/51008",
+    "dflash2_drafter": "https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2",
+    "dflash_paper": "https://arxiv.org/abs/2602.06036",
+    "local_spec": "/home/sandbox/dev/swift-fs-recipe/research/upstream-guard-specs.md (997 lines; Phases 0-5, P1-P5, G1-G5)"
+  },
+  "files_created": [
+    "/home/sandbox/research/opt150/report.json (this report)",
+    "/home/sandbox/research/opt150/sources/gate-evidence.md (verified file:line evidence excerpts, 7 sections)"
+  ],
+  "issues": [
+    "vllm/compilation/breakable_cudagraph.py is imported (gpu/model_runner.py:33, gpu/cudagraph_utils.py:16) but absent from the fork snapshot - the breakable wrapper cannot be audited locally; route stays rejected for production regardless.",
+    "GDN/PLE-short-conv/FlashInfer AttentionCGSupport declarations are outside the snapshot (vllm/v1/attention/backends/*); guard-specs asserts all >= UNIFORM_BATCH - must re-verify on the live tree before the flip.",
+    "Context's MTP ~84 ms cycle figure inconsistent with measured acceptance (implies ~54 ms); flagged, not resolved - needs nsys.",
+    "No services touched, no installs, no ssh; all work read-only on local sources plus two new files under /home/sandbox/research/opt150/."
+  ]
+}

@@ -1,0 +1,105 @@
+{
+ "expert_W4_MB": 2.654208,
+ "m1_full_GB": 3.13134784,
+ "m1_top4_GB": 1.1787375359999999,
+ "early24_slice_GB": 1.0131747199999999,
+ "early24_fullhead_GB": 2.20137312,
+ "scenarios": [
+  [
+   "top4 self-spec, PIECEWISE (draft~2x roofline)",
+   0.6,
+   9.8,
+   100.8,
+   2.43,
+   24.1
+  ],
+  [
+   "top4 self-spec, PIECEWISE (draft~2x roofline)",
+   0.8,
+   9.8,
+   100.8,
+   3.95,
+   39.2
+  ],
+  [
+   "top4 self-spec, PIECEWISE (draft~2x roofline)",
+   0.95,
+   9.8,
+   100.8,
+   6.03,
+   59.9
+  ],
+  [
+   "top4 self-spec, PIECEWISE (draft~2x roofline)",
+   1.0,
+   9.8,
+   100.8,
+   7,
+   69.5
+  ],
+  [
+   "top4 self-spec, FULL graphs (draft~1.15x roofline)",
+   0.6,
+   5.6,
+   67.7,
+   2.43,
+   35.9
+  ],
+  [
+   "top4 self-spec, FULL graphs (draft~1.15x roofline)",
+   0.8,
+   5.6,
+   67.7,
+   3.95,
+   58.4
+  ],
+  [
+   "top4 self-spec, FULL graphs (draft~1.15x roofline)",
+   0.95,
+   5.6,
+   67.7,
+   6.03,
+   89.1
+  ],
+  [
+   "top4 self-spec, FULL graphs (draft~1.15x roofline)",
+   1.0,
+   5.6,
+   67.7,
+   7,
+   103.4
+  ],
+  [
+   "early-exit L24 slice head, FULL graphs",
+   0.6,
+   4.9,
+   62.9,
+   2.43,
+   38.6
+  ],
+  [
+   "early-exit L24 slice head, FULL graphs",
+   0.8,
+   4.9,
+   62.9,
+   3.95,
+   62.8
+  ],
+  [
+   "early-exit L24 slice head, FULL graphs",
+   0.95,
+   4.9,
+   62.9,
+   6.03,
+   95.8
+  ],
+  [
+   "early-exit L24 slice head, FULL graphs",
+   1.0,
+   4.9,
+   62.9,
+   7,
+   111.2
+  ]
+ ]
+}

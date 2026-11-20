@@ -247,6 +247,23 @@ Next: apply -> rebuild -> md5 bake-check -> gates (17+25, needles
 (114.0 / 71.3) and static-k3 (83.5). Keep only measured wins; batch-2/3
 crossover unmeasured (sweep `DYNAMIC_K_SCHEDULE` if batch-2 regresses).
 
+## P-14 — fp8 DFlash2 drafter (2026-11-20, lossless draft-side)
+
+`P-14_dflash_fp8_convert.py`: offline per-tensor fp8 (e4m3, scale=amax/448)
+conversion of the 0.6B drafter's 46 Linear weights (475 MB/block saved);
+codebooks/norms/conv base kernels stay bf16. CRITICAL: the model code pins
+`candidate_selector.hidden_projection` to quant_config=None
+(qwen3_dflash2.py:332) — quantizing it crashes the loader ("no module or
+parameter named ...weight_scale"); keep that one tensor bf16 (1.3 MB).
+Draft ModelConfig auto-detects fp8 from the converted config.json's
+quantization_config (CPU probe: P-14_draft_quant_probe.py) — no spec
+"quantization" field needed. Measured (warm, vs bf16 drafter + P-13):
+counting 120.6 → **124.2**, code 103.7, acceptance IDENTICAL 7.943/8,
+needles PASS @21.7k/100.9k, gate PASS. KEPT. Rollback: spec model back to
+/dflash2 (.bak-pre-fp8 launcher). Lesson: checkpoint conversion must respect
+per-module quant eligibility hardcoded in model constructors — inventory
+quant_config=None sites before choosing the tensor set.
+
 ## Verification pattern (every fix)
 
 1. `ast.parse` + `py_compile` the edited file.
