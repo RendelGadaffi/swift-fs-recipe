@@ -264,6 +264,36 @@ needles PASS @21.7k/100.9k, gate PASS. KEPT. Rollback: spec model back to
 per-module quant eligibility hardcoded in model constructors — inventory
 quant_config=None sites before choosing the tensor set.
 
+## P-15/P-15b — PLE capture-safe staging + FULL_AND_PIECEWISE (2026-11-20)
+
+The 150-path project (R1 verdict: research/opt150-gate-evidence.md). P-15
+(env-gated VLLM_PLE_MMAP_CAPTURE_SAFE=1, requires PREFETCH=1): single
+fixed-address pinned graph_rows buffer (the alternating prefetch slots bake
+capture-time addresses into replayed H2D = silent stale rows); capture branch
+copies zeros at dummy runs; the prepare_inputs hook stages ready rows BEFORE
+every replay; miss raises at staging (outside graph), never sync-gathers in a
+captured region. P-15b fixes the double-gather: staging takes the pending job,
+so the eager op must read the staged buffer one-shot (_graph_fresh), not
+consume() again (was 50% miss + re-gather). PLE op cost 46 ms/op (sync path's
+blocking D2H drained the GPU pipeline every cycle) -> 0.15 ms/op; steady-state
+pf miss ~0. Flip: -cc.cudagraph_mode=FULL_AND_PIECEWISE + capture sizes
+[8..80] (n x block-8), splitting_ops intact (mixed/prefill stay PIECEWISE),
+breakable=0. Captured 10 FULL + 10 PIECEWISE + 10 drafter graphs in 9 s.
+GATE: golden byte-equivalence PASS (counting/code/arith/needle21k vs
+PIECEWISE golden; bench/golden_gate.py — code/prose/dutch are non-strict:
+temp-0 argmax near-ties flip run-to-run even on identical configs, proven by
+same-config A/B; Marlin atomic-add reduction order is the likely source).
+Measured: counting 124.2 -> 125.7, prose 33.5 -> 35.6, reason 134-182.
+KEPT (dflash mode). Rollback: .bak-pre-full launcher (one flag).
+CORRECTED ROOFLINE: batch-8 verify reads ~74 unique experts/layer x 2.46 MB
+x 48 layers = 8.7 GB + bf16 head 1.27 GB + dense ~= 10.3 GB -> ~43 ms at
+240 GB/s (the old 5.6-6 GB estimate was batch-1 active params; expert reads
+barely amortize at 8 tokens: 74 unique of 80 slots). Measured cycle 63.2 ms
+= verify ~45-48 + draft ~15: we are GPU-bandwidth-bound, within ~20% of the
+batch-8 roofline. FULL graphs removed the Python overhead that remained;
+the rest of the 150 gap is GPU work: fp8 target head (-2.7 ms, GATED),
+draft-block cost (-3-5 ms), kernel efficiency (nsys next).
+
 ## Verification pattern (every fix)
 
 1. `ast.parse` + `py_compile` the edited file.
