@@ -1,0 +1,697 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "id": 1,
+      "url": "https://raw.githubusercontent.com/salient-data/qwen38-next-dgx-recipe/main/docs/troubleshooting.md",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "Deliberate settings of this recipe (BF16 recurrent state, a 4,096-token step, up to 6 draft tokens, text-only drafting)",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "The PLE tables are read without their FP8 scale (a broken or different build)",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "Widening BF16 to FP32 is exact",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "url": "https://raw.githubusercontent.com/salient-data/qwen38-next-dgx-recipe/main/docs/memory-budget.md",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "A loader that reads the bytes without applying the scale produces wrong embeddings, and the model still writes fluent text. Only scored checks catch it",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "also casts the checkpoint's BF16 dense layers to FP8 at load",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "51.2 GB, FP8 E4M3 with a per-table scale",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "1,002,985-1,094,166 tokens on four boots (fp8; aggregate across requests)",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "url": "https://raw.githubusercontent.com/salient-data/qwen38-next-dgx-recipe/main/README.md",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "99/100 (Wilson 95% 94.55-99.82%)",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "KV dtype of the MTP layer (BF16 here)",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "we cast BF16 dense layers to FP8 block-128",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "GSM8K at least 98/100, arithmetic 11/12, ten tasks 9/10, needle and canary pass",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "url": "https://raw.githubusercontent.com/salient-data/qwen38-next-dgx-recipe/main/recipe/patches/0002-fp8-dense-and-draft-vocab.patch",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "casts the checkpoint's BF16 dense linears (GDN, QSA, shared experts, MTP dense, lm_head) to 128x128 block FP8 at load (197 linears)",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "carries the indexer Q/K rows, which",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "stay BF16; the attn group needs the unfused projections",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "Routers, gates, hyper-connection mixes, in_proj_ba, the PLE layer, the",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "indexer and the embeddings stay BF16 whatever is set.",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "url": "https://raw.githubusercontent.com/salient-data/qwen38-next-dgx-recipe/main/recipe/patches/0007-vllm54912-widen-the-qsa-raw-key-ring.patch",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "Raw BF16 key, optionally followed by exact int64 MRoPE positions.",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "url": "https://raw.githubusercontent.com/salient-data/qwen38-next-dgx-recipe/main/recipe/serve.args",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "--kv-cache-dtype fp8_e4m3 --use-replayssm --kv-cache-dtype-skip-layers 48 --mamba-ssm-cache-dtype bfloat16",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "url": "https://raw.githubusercontent.com/salient-data/qwen38-next-dgx-recipe/main/results/2026-10-22-8e2beaa3/quality.json",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "\"passed\": 99, \"total\": 100, \"accuracy_percent\": 99.0",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "\"passed\": 12, \"total\": 12",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "\"canary\": \"pass\", \"gsm8k\": \"scored (see scores)\", \"needle\": \"pass\"",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "url": "https://forums.developer.nvidia.com/t/six-weeks-optimizing-qwen3-8-flash-next-on-one-dgx-spark-67-5-tok-s-median-decode-80-on-structured-work-reproducible-recipe-with-raw-data/385463",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "MTP-layer KV kept in BF16 — worth ~+7.5% greedy decode over FP8 across 68 prompts in our A/B",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "MTP-layer KV in BF16, QSA KV in FP8",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "BF16 dense layers cast to FP8 block-128 at load (197 linears)",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "url": "https://vllm.ai/blog/2026-04-22-fp8-kvcache",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "On a 128k needle-in-a-haystack task, FP8 accuracy dropped from 91% (BF16 baseline) to just 13%",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "which brought the FP8 accuracy back to 89%",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "When the contraction dimension reaches 100K or more, this imprecise accumulation causes drastic numerical errors.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "the TTFT quadratic coefficient is ~1.6x larger for FP8 than BF16",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "FP8 KV-cache and attention quantization introduces at most 1-2 points of accuracy degradation, with the lowest recovery at 97% (GPQA:Diamond, BF16 model).",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "FP8 KV-cache and attention quantization recovers 97-98% of the baseline AUC@128k score.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "All evaluations use per-tensor uncalibrated quantization scales (i.e., scale = 1.0).",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "start with uncalibrated FP8 because it is simple and often good enough, but calibrate if you observe this kind of persistent downward shift on your real workload",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "on B200, the accumulation issue is fixed, hence no explicit two-level accumulation is needed",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "The slope ratio of FP8 is at 54% of BF16",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "FP8 therefore delivers a clear decode win (slope at 68% of BF16)",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "FP8 KV-cache and attention quantization shows negligible accuracy impact (at most 0.7 points)",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "AUC recovery is about 93% in the BF16-model setting and about 96% in the FP8-model setting",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "Figure 11 shows that even at the extreme of 1M tokens on a strong baseline model, FP8 KV-cache and attention quantization fully recovers the aggregated AUC@1M metric.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "we report the same set of benchmarks for the decoder-only Qwen3.5-27B model",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "url": "https://docs.vllm.ai/en/latest/features/quantization/quantized_kvcache",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "All quantization scales are set to 1.0.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "Per-attention-head quantization is currently available only with the Flash Attention backend and requires the calibration pathway provided by llm-compressor.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "queries are quantized to FP8 in addition to keys and values",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "Some attention layer types (e.g. sliding-window) are more sensitive to KV-cache quantization.",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "url": "https://docs.vllm.ai/en/latest/features/automatic_prefix_caching",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "The example uses FP16 state with stochastic rounding.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "has no 16-token buffer cap, and does not support stochastic rounding.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "--mamba-ssm-cache-dtype float16 \\ --enable-mamba-cache-stochastic-rounding \\ --mamba-cache-philox-rounds 5",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/main/vllm/config/mamba.py",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "Enable stochastic rounding when writing SSM state to fp16 cache. Uses random bits to unbias the rounding error, which can improve numerical stability for long sequences. The Triton backend requires compute capability 10.0 on CUDA or gfx950 on ROCm.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "Stochastic rounding for Mamba cache with triton backend requires",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "compute capability 10.0 (data center Blackwell). The `cvt.rs`",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/8e2beaa3bff595577a069d49d96bde9074294ec2/vllm/model_executor/layers/quantization/online/fp8.py",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "Online blockwise FP8 linear quantization. Loads fp16/bf16 weights and quantizes them per-block during loading.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "activation_quant_key = kFp8Dynamic128Sym",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "self.weight_block_size = [128, 128]",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "url": "https://raw.githubusercontent.com/sovereignbrah/gb10-inference-wiki/main/05-decode-optimization.md",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "NVFP4 KV 44.0 vs fp8_e4m3 56.8-58.6 (BF16 54-59) tok/s",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "silently corrupts long-context decode on SM121/GB10",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "TurboQuant turbo4, q4_0 and NVFP4 KV are slower than f16 or FP8 at every published depth",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "KV at FP8, never 4-bit",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "url": "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.8-Flash-Next.md",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "96.9% for the MTP cell and 96.9% for the no-MTP cell (RadixArk export); 97.3% and 97.0% for the NVIDIA export",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "97.72% / 97.79% (RadixArk), 97.41% / 97.72% (NVIDIA)",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "the bf16-state FlashInfer GDN auto-default applies only to SM100",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "measured the same TPOT (within 0.3 ms) and accuracy",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "GSM8K (200 questions, thinking off) at 97.0% vs 96.5% and MTP accept length 3.50 in both",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "5 fp32 slots per request at 0.109 GiB",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "(0.055 GiB per slot)",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "store the target and draft KV caches in FP8 E4M3",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "url": "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3-Next",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "use bfloat16 to save mamba cache size and float32 to get more accurate results. The default setting is float32.",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "url": "https://github.com/sgl-project/sglang/issues/36797",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "The FP4 packed-KV path's gather-side dequant is expensive on this silicon",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "bf16 | 54-59 (more variance)",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "nvfp4 (default since the NVFP4-KV change) | 44.0 tok/s | also occasional deep dips",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "| **fp8\\_e4m3** (`NVFP4_KV_CACHE=0`) | **56.8-58.6 tok/s** | stable |",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "url": "https://github.com/vllm-project/vllm/issues/55196",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "INT8 uniform state collapses GSM8K 81% → 41%. Adding error feedback recovers all 40 points back to 81%, matching the bf16 baseline.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "INT8 state + int4 residual: 1.28× memory vs bf16 at zero detectable quality cost (37/50 GSM8K vs 38/50 bf16 in a controlled run).",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "The recurrent path is the most quantization-sensitive component (Q-S5, arXiv:2406.09477), so this must ship with its own accuracy check (perplexity + one downstream task), not on an assumption of safety.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "it gives 1.84x at 32k context and 1.00x (no gain) at short context",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "the allowed values are only auto/float32/float16/bfloat16 (no fp8 or int8)",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "SGLang ships state quantization at int8",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "url": "https://arxiv.org/html/2608.30320v1",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "Storing the branches in FP8 halves the bytes moved for the residual state relative to BF16, with almost no loss in quality.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "The results show no significant change in the mean accepted length after QSA reuse.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "QSA improves the RULER score from 90.08 to 93.00 beyond 512K. On MRCR, the score increases from 30.66 to 40.53 at 512K and from 20.71 to 26.44 at 1M.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "L2 normalization bounds the magnitudes of 𝒒 \\bm{q} / 𝒌 \\bm{k} and stabilizes the rank-one delta transition.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "the indexer adopts an MQA ( Shazeer, 2019 ) with H H query heads and one shared key head.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "Full Attn 3.44 4.19 4.29 4.24 4.12 4.06 w/ QSA 3.47 4.20 4.30 4.26 4.13 4.07",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "128 dimensions in each indexer head, matching the rotary dimension used in the core attention module.",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "url": "https://arxiv.org/abs/2402.02750",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "the key cache should be quantized per-channel",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "the value cache should be quantized per-token",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "maintain almost the same quality while using 2.6× less peak memory",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "url": "https://arxiv.org/abs/2401.18079",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "< 0.1 perplexity degradation with 3-bit quantization on both Wikitext-2 and C4",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "existing solutions fail to represent activations accurately in sub-4-bit precision",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "url": "https://arxiv.org/abs/2405.04532",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "SmoothAttention to effectively mitigate the accuracy degradation incurred by 4-bit KV quantization",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "url": "https://arxiv.org/abs/2412.06464",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "gating enables rapid memory erasure while the delta rule facilitates targeted updates",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "url": "https://arxiv.org/html/2412.19437v2",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "compared with the BF16 baseline, the relative loss error of our FP8-training model remains consistently below 0.25%",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "we adopt the E4M3 format on all tensors for higher precision",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "it is merely a compromise due to the Hopper architecture’s hardware deficiency in FP8 GEMM accumulation precision.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "we introduce a fine-grained quantization strategy",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 25,
+      "url": "https://docs.vllm.ai/en/stable/features/quantization/modelopt",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "block-scaled FP8 weight-only (typically 128×128 blocks)",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 26,
+      "url": "https://huggingface.co/AxionML/Gemma-4-12B-FP8",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "degrades sharply on gemma-4",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "Quantizing only the weights is lossless on GSM8K (0.9666 vs 0.9636 BF16)",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "MTP (greedy, exact verify) is lossless within GSM8K run-to-run noise",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "its attention residual stream has persistent per-channel activation outliers that a single per-tensor activation scale crushes",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 27,
+      "url": "https://vllm.ai/blog/2026-06-01-vllm-dgx-spark",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "can reduce KV-cache memory pressure, but it may affect model predictability and can carry a noticeable performance cost on Spark for some workloads; avoid it unless memory pressure requires it and quality checks pass",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 28,
+      "url": "https://models.inteligile.com/articles/sparse-attention-and-indexing.html",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "a 2× speedup for the top-k selector, while preserving a 99.7% recall rate of KV entries",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "indexer is cheap mostly through its single shared key, FP8 scoring and a ReLU chosen “for throughput consideration",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "mean-pools the indexer’s keys over",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 29,
+      "url": "https://arxiv.org/html/2605.12193v2",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "We construct compact query features and a block-level FP8 indexer key state from post-RoPE Q/K without learned indexer projections or model-weight modifications.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "Replacing FP8 key-state storage with BF16 provides no accuracy gain.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "Deterministic indexing, FP8 precision, and a fixed retention ratio therefore do not by themselves guarantee small score distortion.",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "QSA by 0.33 points on Qwen3.8-Flash-Next",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 30,
+      "url": "https://raw.githubusercontent.com/vllm-project/vllm/8e2beaa3bff595577a069d49d96bde9074294ec2/vllm/models/qwen4_exp/nvidia/qsa.py",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "Qwen4Exp QSA requires a BF16 or FP8-e4m3 main KV cache",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "Qwen4Exp QSA requires BF16 Q and BF16 or FP8-e4m3 K/V",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "e4m3 bytes in a uint8 cache, written by reshape_and_cache",
+          "added": "2026-11-19"
+        },
+        {
+          "text": "Triton kernel. flash-attn never runs over this cache",
+          "added": "2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": 31,
+      "url": "https://raw.githubusercontent.com/salient-data/qwen38-next-dgx-recipe/main/recipe/serve.env",
+      "title": "",
+      "accessed": "2026-11-19",
+      "quotes": [
+        {
+          "text": "QWEN4EXP_DRAFT_VOCAB=65536 VLLM_USE_V2_MODEL_RUNNER=1 QWEN38_FP8_DENSE=gdn,attn,shared,mtp,lm_head",
+          "added": "2026-11-19"
+        }
+      ]
+    }
+  ]
+}

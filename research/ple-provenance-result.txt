@@ -1,0 +1,22 @@
+PLE PROVENANCE TEST — 2026-11-20 (spark, CPU-only container, read-only)
+=============================================================================
+Swift bf16 source: ukisai/Swift-1.5-Qwen3.8-Flash-Next-W4A16-AutoRound
+  model-00028-of-00081.safetensors (3,200,016,040 B, public download)
+  tensors: ngram_embedding.shard_102..105.weight BF16 [2500012,160]
+  manifest source_repo: ukisai/Swift-Qwen3.8-Flash-Next rev f0892ab19c7229b912893f65ddc9361b8618f295
+Our table: /models/ple-table-fp8 (Qwen-base FP8 extraction)
+  global weight_scale = 0.00019931793212890625 (BF16[1], model-00005-of-00131)
+
+Compared shard_102, 20,000 rows (first 10k + random 10k, seed 42):
+  row rel-RMSE: median=0.0265  p90=0.0290  p99=0.0311  max=0.0348
+  requant(Swift bf16 / our scale -> e4m3) byte-match vs stored FP8: 97.6390%
+  swift row-norm median: 0.0980
+
+VERDICT: CONSISTENT WITH FROZEN TABLE (pure FP8 rounding noise).
+Median RMSE 2.65% == the simulated FP8 e4m3 noise floor (2.6%); tight
+distribution (max 3.48%), no systematic shift, near-total byte reproducibility.
+Swift post-training did NOT modify the n-gram table. Our Qwen-base FP8 table
+is the correct table for the Swift body. No swap needed.
+Reproduce: docker run --rm --entrypoint python3 -v /models:/models:ro \
+  -v ple_provenance.py:/ple_prov.py:ro flashstates-spark:dev /ple_prov.py
+(requires /models/ple-audit-swift/model-00028-of-00081.safetensors on host)
