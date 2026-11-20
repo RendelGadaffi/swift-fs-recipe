@@ -294,6 +294,38 @@ batch-8 roofline. FULL graphs removed the Python overhead that remained;
 the rest of the 150 gap is GPU work: fp8 target head (-2.7 ms, GATED),
 draft-block cost (-3-5 ms), kernel efficiency (nsys next).
 
+## P-16 — fp8 TARGET lm_head hook (2026-11-20, baked build24, env OFF)
+
+opt150/fp8-target-head-spec.md (22-source ledger): the "never quantize the
+lm_head" folklore is half-true — sub-8-bit is fragile, but FP8 e4m3 with
+per-channel-or-finer scales is measured loss-neutral on this exact model +
+silicon by two independent builds, and NVIDIA ships an fp8 target head in a
+released checkpoint. Hook reuses the fork's quantized_lm_head_copy (eagle
+precedent, direction flipped): per-row weight scales + dynamic per-token acts
+(W8A8 PTPC), TritonFP8ScaledMMLinearKernel FORCED (P-11 Humming lesson),
+swap AFTER drafter load so draft/P-13/batch>=2 fallback keep bf16. Env
+VLLM_TARGET_HEAD_FP8=ptpc; off = exact baseline. Expected -2.65 ms/cycle.
+GATE (owner 99% rule): GSM8K-100 >=98 vs baseline + >=99% byte-identical
+completions + needles (bench/gsm8k_battery.py, dataset cached on spark).
+NOT YET MEASURED — awaiting GPU window (parallel router session contention).
+
+## nsys cycle attribution (2026-11-20, counting-only trace)
+
+GPU kernels ~34 ms of the 63 ms counting cycle => ~29 ms GPU IDLE per cycle
+(the earlier "GPU-bandwidth-bound" read was wrong — MoE Marlin measures
+13.1 ms/forward, not the 36 ms expert-union estimate). Dominant gap:
+CatArrayBatchedCopy -> triton_poi_fused_repeat_0, avg 4.3 ms, once per cycle
+(verify->draft transition CPU work); plus hc_combine->mul ~0.9 ms x111,
+silu->quant ~1 ms x68, 3452 gaps of 100-200 us. Async scheduling already
+auto-enabled (MRV2); rejection .tolist() only in the unused logprobs path.
+py-spy sampling of the live EngineCore queued (restore_watchdog.sh) to name
+the Python. GDN agent report: verify writes state per-token (rollback
+checkpoints) => 1019 MB/forward, 4.25 ms floor @B1, kernel at 1.08x floor;
+lever #1 deferred state commit (ReplaySSM-style, bitwise-lossless, ~-2.3 ms),
+lever #2 bf16 state (gated; recipe ships it GSM8K 99/100). 150 path now:
+gap fix (-4..-9 ms) + fp8 head (-2.65, gated) + deferred commit (-2.3)
++ bf16 state (-2.5, gated) => 63 -> ~50 ms => ~155 tok/s.
+
 ## Verification pattern (every fix)
 
 1. `ast.parse` + `py_compile` the edited file.

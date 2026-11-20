@@ -1,0 +1,272 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "id": 1,
+      "url": "https://arxiv.org/html/2608.28003v1",
+      "title": "Layer Bit-Width Allocation in LLM Quantization (Gemma-3 lm_head case)",
+      "accessed": "2026-11-20",
+      "quotes": [
+        {
+          "text": "Direct per-channel quantization of activations incurs a large accuracy loss due to outlier channels",
+          "added": "2026-11-20"
+        },
+        {
+          "text": "top-1 agreement between the FP16 and INT8 versions of lm\\_head was 98.90",
+          "added": "2026-11-20"
+        },
+        {
+          "text": "isolated lm\\_head quantization (with no changes to FFN or Attention) gives a 1.071",
+          "added": "2026-11-20"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "url": "https://models.inteligile.com/articles/quantization-for-serving.html",
+      "title": "Quantization for serving (NVIDIA head-sensitivity Table 39 digest)",
+      "accessed": "2026-11-20",
+      "quotes": [
+        {
+          "text": "that choice changed 2.45% of the time with an NVFP4 output head and 0.78% with an FP8 one (Table 39)",
+          "added": "2026-11-20"
+        },
+        {
+          "text": "NVIDIA measures a ratio of 3.6 (0.0952 against 0.0265, Table 39)",
+          "added": "2026-11-20"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "url": "https://arxiv.org/html/2208.07339",
+      "title": "LLM.int8(): 8-bit Matrix Multiplication for Transformers at Scale",
+      "accessed": "2026-11-20"
+    },
+    {
+      "id": 4,
+      "url": "https://docs.vllm.ai/en/latest/features/quantization/llm_compressor/fp8",
+      "title": "vLLM FP8 W8A8 docs (FP8_DYNAMIC; lm_head excluded online)",
+      "accessed": "2026-11-20"
+    },
+    {
+      "id": 5,
+      "url": "https://developers.redhat.com/articles/2024/08/14/llm-compressor-here-faster-inference-vllm",
+      "title": "LLM Compressor launch: Llama-3.1-70B W8A8 per-channel recovery table",
+      "accessed": "2026-11-20"
+    },
+    {
+      "id": 6,
+      "url": "https://arxiv.org/html/2305.19268v1",
+      "title": "Intriguing Properties of Quantization at Scale (outliers not inherent; bf16 training)",
+      "accessed": "2026-11-20"
+    },
+    {
+      "id": 7,
+      "url": "https://arxiv.org/html/2211.10438",
+      "title": "SmoothQuant (Xiao et al.)",
+      "accessed": "2026-11-20"
+    },
+    {
+      "id": 8,
+      "url": "https://github.com/mit-han-lab/smoothquant/blob/main/README.md?plain=1",
+      "title": "SmoothQuant README PPL table",
+      "accessed": "2026-11-20"
+    },
+    {
+      "id": 9,
+      "url": "https://huggingface.co/Qwen/Qwen3.8-Flash-Next-FP8/raw/main/config.json",
+      "title": "Qwen official FP8 config (lm_head excluded)",
+      "accessed": "2026-11-20",
+      "quotes": [
+        {
+          "text": "\"quant_method\": \"fp8\", \"activation_scheme\": \"dynamic\",",
+          "added": "2026-11-20"
+        },
+        {
+          "text": "\"modules_to_not_convert\": [ \"lm_head\",",
+          "added": "2026-11-20"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "url": "https://huggingface.co/josch15366/Qwen3.8-Flash-Next-FP8-lm_head",
+      "title": "Blockwise-FP8 lm_head for this exact model (HF card)",
+      "accessed": "2026-11-20",
+      "quotes": [
+        {
+          "text": "Acceptance is unchanged — mean accepted length 2.21 against 2.15",
+          "added": "2026-11-20"
+        },
+        {
+          "text": "the model never passes quant_config to ParallelLMHead",
+          "added": "2026-11-20"
+        },
+        {
+          "text": "A checkpoint shipping a different one will produce wrong logits, not an error.",
+          "added": "2026-11-20"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "url": "https://raw.githubusercontent.com/jschmied/qwen38-flash-next-gb10/main/notes/quantizing-lm-head.md",
+      "title": "jschmied GB10 lm_head method+quality notes",
+      "accessed": "2026-11-20",
+      "quotes": [
+        {
+          "text": "We quantized it to blockwise FP8 and measured +11% decode at no measurable quality cost.",
+          "added": "2026-11-20"
+        },
+        {
+          "text": "Paired NLL over 14 chunks / 646 tokens of held-out prose, code, German, French and technical text.",
+          "added": "2026-11-20"
+        },
+        {
+          "text": "| **FP8 blockwise (shipped)** | **2.642 %** | 0.6 GiB |",
+          "added": "2026-11-20"
+        },
+        {
+          "text": "| NVFP4 plain-max | 9.491 % | 0.3 GiB |",
+          "added": "2026-11-20"
+        },
+        {
+          "text": "an NVFP4 head measured **2.4 % worse NLL in 8 of 8 chunks** and was declined.",
+          "added": "2026-11-20"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "url": "https://docs.vllm.ai/en/latest/features/quantization/online",
+      "title": "vLLM Online Quantization docs (lm_head targets)",
+      "accessed": "2026-11-20",
+      "quotes": [
+        {
+          "text": "a full-precision head can be one of the largest per-token costs",
+          "added": "2026-11-20"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "url": "https://ar5iv.labs.arxiv.org/html/2608.02703",
+      "title": "ARCHead: output-head quantization paper",
+      "accessed": "2026-11-20",
+      "quotes": [
+        {
+          "text": "an LM-head error is not followed by normalization, a residual path, or another learned transformation; it reaches the softmax directly",
+          "added": "2026-11-20"
+        },
+        {
+          "text": "On Qwen3-8B-Base, it uses 25.6% of BF16 head storage while attaining 1.007 relative perplexity; storage-matched naive INT4 yields 1.14–1.16.",
+          "added": "2026-11-20"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "url": "https://research.nvidia.com/labs/nemotron/files/NVIDIA-Nemotron-3.5-Super-and-Lightning-Technical-Report.pdf",
+      "title": "NVIDIA Nemotron 3.5 Super/Lightning tech report (snippet)",
+      "accessed": "2026-11-20",
+      "quotes": []
+    },
+    {
+      "id": 15,
+      "url": "https://docs.nvidia.com/nemotron/latest/nemotron/super35/quantization.html",
+      "title": "NVIDIA Nemotron 3.5 Super quantization docs",
+      "accessed": "2026-11-20",
+      "quotes": [
+        {
+          "text": "the released checkpoint quantizes the MTP experts to NVFP4 W4A4 (MTP attention weights stay BF16) and the shared lm_head to FP8. This barely changes acceptance length",
+          "added": "2026-11-20"
+        },
+        {
+          "text": "the lm_head accounts for nearly half the NVFP4 sensitivity",
+          "added": "2026-11-20"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "url": "https://raw.githubusercontent.com/lribeiro/qwen3.8-autoresearch/master/experiments/FINAL-REPORT.md",
+      "title": "Qwen3.8-27B autoresearch report (fp8 head counter-evidence)",
+      "accessed": "2026-11-20",
+      "quotes": [
+        {
+          "text": "Quantizing lm_head to FP8 increased KLD by ~30%.",
+          "added": "2026-11-20"
+        },
+        {
+          "text": "Weights: FP8 E4M3, per-channel, static, memoryless_minmax",
+          "added": "2026-11-20"
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "url": "https://android.googlesource.com/platform/external/ggml-org/llama.cpp/+/refs/tags/studio-2026.1.3-rc01/tools/quantize",
+      "title": "llama.cpp quantize docs (snippet)",
+      "accessed": "2026-11-20"
+    },
+    {
+      "id": 18,
+      "url": "https://ar5iv.labs.arxiv.org/html/2505.02390",
+      "title": "llama.cpp mixed-precision analysis (output=q6_k; snippet)",
+      "accessed": "2026-11-20"
+    },
+    {
+      "id": 19,
+      "url": "https://raw.githubusercontent.com/salient-data/qwen38-next-dgx-recipe/main/recipe/patches/0002-fp8-dense-and-draft-vocab.patch",
+      "title": "Recipe patch 0002 (lm_head block-128 cast)",
+      "accessed": "2026-11-20",
+      "quotes": [
+        {
+          "text": "QWEN38_FP8_DENSE casts the checkpoint's BF16 dense linears (GDN, QSA, shared experts, MTP dense, lm_head) to 128x128 block FP8 at load (197 linears)",
+          "added": "2026-11-20"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "url": "https://raw.githubusercontent.com/salient-data/qwen38-next-dgx-recipe/main/results/2026-10-22-8e2beaa3/quality.json",
+      "title": "Recipe quality.json (99/100 with FP8 head)",
+      "accessed": "2026-11-20",
+      "quotes": [
+        {
+          "text": "\"passed\": 99, \"total\": 100",
+          "added": "2026-11-20"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "url": "https://raw.githubusercontent.com/openai/grade-school-math/master/README.md",
+      "title": "GSM8K dataset (openai/grade-school-math)",
+      "accessed": "2026-11-20",
+      "quotes": [
+        {
+          "text": "we're releasing GSM8K, a dataset of 8.5K high quality linguistically diverse grade school math word problems",
+          "added": "2026-11-20"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "url": "https://huggingface.co/AxionML/Gemma-4-12B-FP8",
+      "title": "Gemma-4-12B FP8 card (per-tensor W8A8 degradation; per-block WO lossless)",
+      "accessed": "2026-11-20",
+      "quotes": [
+        {
+          "text": "its attention residual stream has persistent per-channel activation outliers that a single per-tensor activation scale crushes",
+          "added": "2026-11-20"
+        },
+        {
+          "text": "Quantizing only the weights is lossless on GSM8K (0.9666 vs 0.9636 BF16)",
+          "added": "2026-11-20"
+        }
+      ]
+    }
+  ]
+}
