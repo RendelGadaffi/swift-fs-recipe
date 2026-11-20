@@ -1,0 +1,40 @@
+{
+ "tau_implied_counting_now": 7.98,
+ "cycle_ms_needed_for_150_at_tau7.98": 53.2,
+ "overhead_gap_ms_vs_floor": [
+  44,
+  47
+ ],
+ "tau_needed_for_150": {
+  "23": 3.45,
+  "25": 3.75,
+  "27.5": 4.125,
+  "30": 4.5,
+  "53.2": 7.98,
+  "70": 10.5
+ },
+ "counting_proj_tok_s_at_tau7.98": {
+  "25": 319,
+  "27.5": 290,
+  "30": 266
+ },
+ "structured_proj_tok_s": {
+  "25": [
+   152,
+   168,
+   184
+  ],
+  "27.5": [
+   138,
+   153,
+   167
+  ],
+  "30": [
+   127,
+   140,
+   153
+  ]
+ },
+ "lm_head_read_ms_at_240GBs": 5.29,
+ "lm_head_share_of_25ms_floor_pct": 21.2
+}

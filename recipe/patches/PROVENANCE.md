@@ -175,6 +175,21 @@ regress vs MTP mode (no early-stop on full blocks) → shipped as opt-in
 (`serve-flashstates.sh` = `.bak-pre-dflash`). QSA ring auto-widened 12→16 at
 k=7 (attention block 1648 = 16×103, scheduler LCM intact).
 
+## P-13 — DFlash2 context-aware head (2026-11-20, subagent-authored, parent-verified)
+
+`P-13_dflash_contexthead.py` (plan: `P-13-plan.md`) ports the proven P-11
+DraftVocab to the DFlash2 drafter: validator allows method=dflash; loader hook
+after lm_head sharing; the REAL head call site is `compute_candidates →
+get_top_k_tokens` (not compute_logits — DFlash2 flattens (num_reqs, k) mask
+rows into one call, so the batch gate is rows==1 or rows==k; batches ≥2 keep
+the shared bf16 head). Candidate-lp scale/softcap applied to selected top-k
+values (monotonic → same selection). One path fix at apply time: the script
+targeted models/qwen3_dflash2.py; actual location model_executor/models/.
+Measured (warm): counting 114.0 → **120.6** (+5.8%, acc 7.85/8 vs 7.94),
+code ~100 flat, reason 148–181, needles PASS @21.7k/100.9k. KEPT for the
+opt-in structured mode; MTP boot default untouched. Rollback: remove the 4
+draft_token_map* fields from serve-flashstates-dflash.sh (.bak-pre-dvdf).
+
 ## Verification pattern (every fix)
 
 1. `ast.parse` + `py_compile` the edited file.
