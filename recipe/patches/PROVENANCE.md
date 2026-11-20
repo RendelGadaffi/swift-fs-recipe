@@ -190,6 +190,63 @@ code ~100 flat, reason 148–181, needles PASS @21.7k/100.9k. KEPT for the
 opt-in structured mode; MTP boot default untouched. Rollback: remove the 4
 draft_token_map* fields from serve-flashstates-dflash.sh (.bak-pre-dvdf).
 
+## P-14 — DFlash2 per-batch-size k (dynamic SD, draft-side) — 2026-11-20 — UNMEASURED
+
+`P-14_dflash_dynamic_k.py` makes the DFlash/DFlash2 block width follow the
+scheduler's per-batch-size k (`num_speculative_tokens_per_batch_size`,
+inclusive `(start, end, k)` ranges). Motivation: k7/block-8 counting 114.0
+solo but conc4 71.3; static k3 conc4 83.5 — full blocks waste draft+verify
+on batched low-acceptance traffic.
+
+Fork facts (snapshot `~/research/fork-snapshot/`): on Model Runner V2 the
+scheduler's k already reaches `propose` and the runner truncates drafts
+centrally (`gpu/model_runner.py:2364-2381`), and the generic CudaGraphManager
+already captures per-k tiers (`gpu/cudagraph_utils.py:276-300`) — but
+`DFlashSpeculator.propose` ignored k except `== 0`, so the drafter always
+paid block-8 (config-only dynamic SD = verify-side half of the win). V1
+disables dynamic SD for dflash outright (`config/vllm.py:1156`); we serve V2.
+
+Port (22 edits, 4 files): propose runs prepare/CG-dispatch/attn-metadata at
+`nq = 1+k`; `_generate_draft` (dflash + dflash2) recovers the tier k from the
+uniform block width; DFlash2's Triton walk runs `num_steps=k` with a fixed K
+`tokens_stride` (draft_tokens is `[max_reqs, K]` — compacted stores would
+corrupt rows) and a K-strided `cache_stride` (stable per-(req,step) slots
+across k changes); per-k sample columns; DSpark/XPress opt out
+(`_dynamic_k_supported = False`, own sampling loops); dynamic k +
+`enable_adaptive_verification` raises at init. Gated on
+`uses_dynamic_speculative_decoding()` — static launches keep identical
+indexing. FULL-graph context step stays max-width (PAD-slot semantics make
+extra rows harmless). Lossless: rejection sampling untouched; k-width block
+= the already-gated static-k arm of the same width.
+
+Launcher: `serve-flashstates-dflash.sh` gains opt-in `DYNAMIC_K=1` (default
+spec JSON byte-identical): schedule `[[1,1,7],[2,10,3]]` (batch 1 -> k7,
+batch >=2 -> k3; `num_speculative_tokens` stays 7 = max/ring/clamp),
+overridable via `DYNAMIC_K_SCHEDULE`. Works without P-14 baked (arm A:
+verify-only truncation on V2); with P-14, draft narrows too (arm B).
+
+Composes with P-13 (context head, KEPT): its gate is rows==1 or
+rows==num_speculative_tokens (static 7) on the flattened (num_reqs, k) head
+call. Batch-1 k7 -> rows 7 -> context head stays active (solo 120.6
+preserved); batch >=2 k3 -> rows != 7 -> shared bf16 head, exactly P-13's
+measured design. Rows are fixed per captured tier graph, so no
+capture/replay branch flip. (ID note: this port was briefly committed as a
+second P-13 in 6bbcccc; renamed P-14 to keep one id per port.)
+
+Offline verification (sandbox, stdlib only): port applied to a snapshot copy
+— `--check` + apply + idempotent rerun OK, `ast.parse`/`py_compile` pass;
+42 layout/schedule simulation checks PASS (walk/cache striding, per-k
+columns, tier derivation, dense-lookup clamp/carry-forward, static-path
+index equality); launcher `bash -n` + JSON generation tests PASS. Full
+analysis + bench plan: `docs/dflash2-dynamic-k.md`.
+
+NOT yet applied to the serve tree, NOT baked, NOT launched, NOT measured.
+Next: apply -> rebuild -> md5 bake-check -> gates (17+25, needles
+@21.7k/100.9k) -> `suite.py dflash2_dynk_1/2` (keep second) vs
+`dflash2_k7_ctxhead_2` (120.6 / 65.2, current baked), `dflash2_k7_2`
+(114.0 / 71.3) and static-k3 (83.5). Keep only measured wins; batch-2/3
+crossover unmeasured (sweep `DYNAMIC_K_SCHEDULE` if batch-2 regresses).
+
 ## Verification pattern (every fix)
 
 1. `ast.parse` + `py_compile` the edited file.

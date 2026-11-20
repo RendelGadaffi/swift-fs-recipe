@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""P-13: per-batch-size k for the DFlash/DFlash2 block drafter (dynamic SD).
+"""P-14: per-batch-size k for the DFlash/DFlash2 block drafter (dynamic SD).
 
 Problem (measured, P-12): DFlash2 k=7/block-8 counts 114.0 tok/s solo but
 conc4 drops to 71.3 agg tok/s; static k=3 recovers conc4 to 83.5. Full blocks
@@ -53,9 +53,9 @@ bench/suite.py (tags dflash2_dynk_1/2, keep second run) against dflash2_k7_2
 needles @21.7k/100.9k, counting text exact. See docs/dflash2-dynamic-k.md.
 
 Usage:
-  python3 P-13_dflash_dynamic_k.py [--root /path/to/serve_tree/vllm] [--check]
+  python3 P-14_dflash_dynamic_k.py [--root /path/to/serve_tree/vllm] [--check]
   --check: verify anchors only, write nothing.
-Idempotent: files already carrying the P-13 marker are skipped.
+Idempotent: files already carrying the P-14 marker are skipped.
 """
 import argparse
 import ast
@@ -64,7 +64,7 @@ import py_compile
 import sys
 
 DEFAULT_ROOT = pathlib.Path("/home/rendel/flashstates-research/work/serve_tree/vllm")
-MARKER = "P-13"
+MARKER = "P-14"
 BAK_SUFFIX = ".bak-20261120-dynk"
 
 
@@ -113,7 +113,7 @@ def patch_dflash(root: pathlib.Path, check: bool):
         "        # Each request emits exactly (bonus + N mask) query tokens per step.\n"
         "        self.num_query_per_req = 1 + self.num_speculative_steps\n"
         "\n"
-        "        # P-13: per-batch-size k (dynamic SD). The scheduler picks k from\n"
+        "        # P-14: per-batch-size k (dynamic SD). The scheduler picks k from\n"
         "        # num_speculative_tokens_per_batch_size; the runner passes it to\n"
         "        # propose as num_speculative_tokens and the block width follows it.\n"
         "        # Subclasses with their own sampling loops (DSpark, XPress) opt out\n"
@@ -127,7 +127,7 @@ def patch_dflash(root: pathlib.Path, check: bool):
         "            raise ValueError(\n"
         "                \"num_speculative_tokens_per_batch_size is not compatible \"\n"
         "                \"with enable_adaptive_verification on the dflash block \"\n"
-        "                \"drafter (P-13): the candidate-score cache is per-k.\"\n"
+        "                \"drafter (P-14): the candidate-score cache is per-k.\"\n"
         "            )\n"
         "        # Per-k sampling columns: arange(k) per request. At k=K this\n"
         "        # equals self.sample_col; narrower k must not reuse K columns.\n"
@@ -144,7 +144,7 @@ def patch_dflash(root: pathlib.Path, check: bool):
     t.rep(
         "        num_sample = num_reqs * self.num_speculative_steps\n"
         "        sample_hidden_states = last_hidden_states[self.sample_indices[:num_sample]]\n",
-        "        # P-13: recover this graph/batch's k from the uniform block width.\n"
+        "        # P-14: recover this graph/batch's k from the uniform block width.\n"
         "        # Capture descs and eager dflash batches are exact multiples of\n"
         "        # num_reqs (1 bonus + k mask tokens per request); anything else\n"
         "        # keeps the static depth.\n"
@@ -187,7 +187,7 @@ def patch_dflash(root: pathlib.Path, check: bool):
         "        num_reqs = input_batch.num_reqs\n"
         "        if dummy_run and dp_sync_state is not None:\n"
         "            num_reqs = min(num_reqs, dp_sync_state.num_reqs)\n"
-        "        # P-13: the scheduler's per-batch-size k (dynamic SD). The runner\n"
+        "        # P-14: the scheduler's per-batch-size k (dynamic SD). The runner\n"
         "        # also truncates the returned drafts to k centrally; running the\n"
         "        # narrower block here makes the DRAFT cost scale down too, not\n"
         "        # just verify. None (profile/V1) keeps the static depth.\n"
@@ -239,7 +239,7 @@ def patch_dflash(root: pathlib.Path, check: bool):
         "            num_batch_tokens,\n"
         "            uniform_token_count=self.num_query_per_req,\n",
         "        # Every DFlash step has exactly nq tokens per request, so we can use\n"
-        "        # FULL CGs. P-13: with dynamic SD the manager captured one tier per\n"
+        "        # FULL CGs. P-14: with dynamic SD the manager captured one tier per\n"
         "        # scheduled k (generic _init_candidates); dispatch picks the tier.\n"
         "        batch_desc, batch_sync = dispatch_cg_and_sync_dp(\n"
         "            self.query_cudagraph_manager,\n"
@@ -280,7 +280,7 @@ def patch_dflash2(root: pathlib.Path, check: bool):
         "    tokens_ptr,\n"
         "    realized_scores_ptr,\n"
         "    num_steps: tl.constexpr,\n"
-        "    # P-13: row stride of tokens_ptr. The walk runs num_steps=k but\n"
+        "    # P-14: row stride of tokens_ptr. The walk runs num_steps=k but\n"
         "    # draft_tokens stays [max_reqs, K]; without the fixed stride a\n"
         "    # k<K walk would pack rows and corrupt every request after the first.\n"
         "    tokens_stride,\n"
@@ -293,7 +293,7 @@ def patch_dflash2(root: pathlib.Path, check: bool):
         "        token = tl.load(candidate_ptr + candidate_base + index, mask=valid, other=0)\n"
         "        tl.store(tokens_ptr + flat, token, mask=valid)\n",
         "        token = tl.load(candidate_ptr + candidate_base + index, mask=valid, other=0)\n"
-        "        # P-13: K-strided row layout (flat stays compacted for scores).\n"
+        "        # P-14: K-strided row layout (flat stays compacted for scores).\n"
         "        tl.store(tokens_ptr + row * tokens_stride + step, token, mask=valid)\n",
         "dflash2-walk-store",
     )
@@ -307,7 +307,7 @@ def patch_dflash2(root: pathlib.Path, check: bool):
         "    draft_logits_stride_0,\n"
         "    draft_logits_stride_1,\n"
         "    num_steps: tl.constexpr,\n"
-        "    # P-13: row stride of cached_candidate_ids ([max_reqs, K, top_k]).\n"
+        "    # P-14: row stride of cached_candidate_ids ([max_reqs, K, top_k]).\n"
         "    # K-strided so the per-(request, step) slots stay stable when k\n"
         "    # changes between steps; slots >= k keep older proposals masked.\n"
         "    cache_stride,\n"
@@ -334,7 +334,7 @@ def patch_dflash2(root: pathlib.Path, check: bool):
         "        use_fp64: bool,\n"
         "        num_steps: int | None = None,\n"
         "    ) -> None:\n"
-        "        # P-13: walk depth for this batch (scheduler k); buffers stay\n"
+        "        # P-14: walk depth for this batch (scheduler k); buffers stay\n"
         "        # K-sized. None keeps the static depth.\n"
         "        ns = self.num_steps if num_steps is None else num_steps\n"
         "        candidate_ids = candidate_ids.contiguous()\n",
@@ -420,7 +420,7 @@ def patch_dflash2(root: pathlib.Path, check: bool):
         "        )\n"
         "        unary_logits = unary_logits.view_as(candidate_ids)\n"
         "        scores = self._score_candidates(candidate_ids, unary_logits, hidden_states)\n",
-        "        # P-13: this tier graph's / batch's k from the uniform block width\n"
+        "        # P-14: this tier graph's / batch's k from the uniform block width\n"
         "        # (1 bonus + k mask tokens per request); static keeps K.\n"
         "        k = self.num_speculative_steps\n"
         "        if self._dynamic_k and num_reqs > 0 and num_tokens_padded % num_reqs == 0:\n"
@@ -474,7 +474,7 @@ def patch_dflash2(root: pathlib.Path, check: bool):
         "        num_query_per_req: int | None = None,\n"
         "    ) -> torch.Tensor:\n"
         "        num_reqs = candidate_ids.shape[0]\n"
-        "        # P-13: anchors sit every nq = 1+k tokens in the query buffer.\n"
+        "        # P-14: anchors sit every nq = 1+k tokens in the query buffer.\n"
         "        nq = self.num_query_per_req if num_query_per_req is None else num_query_per_req\n"
         "        anchor_token_ids = self.input_buffers.input_ids[\n"
         "            : num_reqs * nq : nq\n"
@@ -493,7 +493,7 @@ def patch_optouts(root: pathlib.Path, check: bool):
         t.rep(
             f"    _speculator_name = \"{name}\"\n",
             f"    _speculator_name = \"{name}\"\n"
-            "    # P-13: inherits the k-aware propose but keeps its own non-k-aware\n"
+            "    # P-14: inherits the k-aware propose but keeps its own non-k-aware\n"
             "    # sampling loop; stay at the static block width under dynamic SD.\n"
             "    _dynamic_k_supported = False\n",
             f"{name.lower()}-optout",
@@ -512,7 +512,7 @@ def main():
     patch_dflash(args.root, args.check)
     patch_dflash2(args.root, args.check)
     patch_optouts(args.root, args.check)
-    print("P-13 DFLASH DYNAMIC-K PORT " + ("CHECK OK" if args.check else "OK"))
+    print("P-14 DFLASH DYNAMIC-K PORT " + ("CHECK OK" if args.check else "OK"))
 
 
 if __name__ == "__main__":

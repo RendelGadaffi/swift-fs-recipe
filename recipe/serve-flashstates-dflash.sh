@@ -55,9 +55,25 @@ ARGS=(
 )
 
 if [[ "${SPEC:-0}" == "1" ]]; then
+  SPEC_JSON='{"method":"dflash","model":"/dflash2","num_speculative_tokens":7,"rejection_sample_method":"block","draft_sample_method":"probabilistic","truncate_acceptance_at_stop":true,"disable_eagle_block_drop":true}'
+  if [[ "${DYNAMIC_K:-0}" == "1" ]]; then
+    # P-14 (UNMEASURED): per-batch-size k. batch 1 -> k7 (solo counting
+    # 120.6 tok/s with the P-13 head, 114.0 without), batch >=2 -> k3
+    # (static-k3 conc4 83.5 vs k7's 71.3; ctxhead conc4 65.2).
+    # Inclusive (range_start, range_end, k) ranges; num_speculative_tokens
+    # stays 7 = the max (block-8 checkpoint limit, QSA ring width, clamp).
+    # Works WITHOUT P-14 baked: on Model Runner V2 the runner truncates
+    # drafts centrally, so verify narrows but the drafter still pays full
+    # block-8 (partial win). WITH P-14 the draft block narrows too (full
+    # win). On V1 the schedule is silently disabled (warning) -> static k7.
+    # Crossover batch size is unmeasured; sweep with DYNAMIC_K_SCHEDULE,
+    # e.g. DYNAMIC_K_SCHEDULE='[[1,2,7],[3,10,3]]'. See docs/dflash2-dynamic-k.md.
+    SCHED="${DYNAMIC_K_SCHEDULE:-[[1,1,7],[2,10,3]]}"
+    SPEC_JSON="${SPEC_JSON%?},\"num_speculative_tokens_per_batch_size\":${SCHED}}"
+  fi
   ARGS+=(
     --speculative-config
-    '{"method":"dflash","model":"/dflash2","num_speculative_tokens":7,"rejection_sample_method":"block","draft_sample_method":"probabilistic","truncate_acceptance_at_stop":true,"disable_eagle_block_drop":true}'
+    "$SPEC_JSON"
   )
 fi
 
