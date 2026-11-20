@@ -326,6 +326,22 @@ lever #2 bf16 state (gated; recipe ships it GSM8K 99/100). 150 path now:
 gap fix (-4..-9 ms) + fp8 head (-2.65, gated) + deferred commit (-2.3)
 + bf16 state (-2.5, gated) => 63 -> ~50 ms => ~155 tok/s.
 
+## G1 — replay-side uniform-batch guard (2026-11-20, baked build25)
+
+Closes R1 recommended_path step 1 (the last open item; steps 2-6 shipped as
+P-15/P-15b + the FULL_AND_PIECEWISE flip). run_fullgraph asserted mode +
+membership only; a misdispatched mixed/prefill batch would replay baked
+decode shapes on wrong data (vllm#53051/#55123 class, silent corruption).
+G1 adds the uniform-batch invariant at the replay boundary:
+num_tokens % num_reqs == 0 (uniform decode = num_reqs x query_len; the
+1-token-extension exception is uniform q=1 and passes). One integer mod per
+replay. Base dispatch gate (model_runner.py:1399-1411) remains the first
+line; G1 is the loud backstop. R1's projected 150-from-the-flip did not
+materialize (+1.5% measured): nsys showed the residual overhead is the
+INTER-PHASE CPU gap (4.3 ms verify->draft), not intra-forward Python —
+the flip removed the latter. The 150 path continues via the gap fix +
+P-16 (gated) + P-17 (deferred GDN commit, designed).
+
 ## Verification pattern (every fix)
 
 1. `ast.parse` + `py_compile` the edited file.
