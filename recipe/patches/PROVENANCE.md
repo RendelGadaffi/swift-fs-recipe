@@ -141,6 +141,40 @@ needles PASS @21,704 and @100,904 prompt tokens. Rollback:
 `serve-flashstates.sh.bak-pre-dv` (P1 config; code stays baked, dormant
 without the config fields).
 
+## P-12 — DFlash2 target-feature capture + enablement (opt-in structured mode) — 2026-11-20
+
+`P-12_port_dflash_capture.py` ports incoai's SGLang capture patch semantics
+(`patches/qwen38-dflash2-capture.patch` in the checkpoint repo) into the fork's
+Qwen4Exp model: inner model gains `EagleModelMixin`, outer classes gain
+`SupportsEagle3`; the forward materializes the delayed HC combine at capture
+layers [5,15,25,35,45] and appends the hc-stream-mean hidden state
+(features = 5×2560 = 12800, the drafter's training input); returns
+`(hidden, aux)` when capture is enabled (MRV2's generic eagle3/dflash machinery
+consumes the tuple — no runner changes needed). Lossless: capture only reads
+states; early combine is the documented delayed-combine equivalence (the
+deepstack branch already relies on it).
+
+Enablement chain (each crash → fix, all config-level except the capture port):
+1. `model_executor/models/config.py` Qwen4Exp method whitelist {mtp, ngram,
+   ngram_gpu} → add `dflash` (the "re-checked in Qwen4ExpModelState" comment is
+   stale — no such class exists; single guard).
+2. `mamba_frontier_checkpoint supports ... group 73 is SlidingWindowManager` →
+   drop `--mamba-frontier-checkpoint` + `--mamba-cache-mode align` for this mode
+   (frontier contributes 0 tok/s anyway — PLE conv prefix veto).
+3. `prefix_cache_eviction="gds" requires mamba_frontier_checkpoint` → drop gds.
+4. `prefix_cache_leaf_last requires gds` → drop the three leaf/retention flags.
+GDN rollback without frontier: needles PASS @21,704 + @100,904, arithmetic
+gates PASS — the fork's verify path handles state rollback natively.
+
+Checkpoint: `download_dflash2.py` fetches config.json + model.safetensors
+(1.2 GB) to `/models/dflash2-qwen38` (mounted `/dflash2`);
+`switch_dflash_config.py` shows the spec-JSON switch. k sweep: k3 counting
+67.6 / k6 102.6 / **k7 114.0** (acc 7.94/8), code k7 99.9; prose/reason/conc4
+regress vs MTP mode (no early-stop on full blocks) → shipped as opt-in
+`serve-flashstates-dflash.sh`; MTP mode restored as boot default
+(`serve-flashstates.sh` = `.bak-pre-dflash`). QSA ring auto-widened 12→16 at
+k=7 (attention block 1648 = 16×103, scheduler LCM intact).
+
 ## Verification pattern (every fix)
 
 1. `ast.parse` + `py_compile` the edited file.

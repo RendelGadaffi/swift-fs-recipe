@@ -97,8 +97,15 @@ already declare ≥UNIFORM_BATCH) → capture sizes n×(k+1), watch KV pool shri
 
 ## Phase 3 — acceptance headroom (toward 150)
 
-- **DFlash2 — the best-evidenced lever, and a trained checkpoint for THIS EXACT
-  target exists**: `incoai/Qwen3.8-Flash-Next-DFlash2` (Apache-2.0)[25][26].
+- **DFlash2 — DONE 2026-11-20 (P-12), shipped as opt-in structured mode.**
+  `incoai/Qwen3.8-Flash-Next-DFlash2` (Apache-2.0)[25][26], k=7 (block 8):
+  **counting 114.0 (≥100 MET), code 99.9**, acceptance 7.94/8 counting.
+  k sweep: k3 67.6 → k6 102.6 → k7 114.0. Prose/reason/conc4 −15..−24% vs MTP
+  mode (full-block cost, no confidence early-stop) → MTP stays boot default.
+  Ported: target-feature capture (HC-stream mean at layers 5/15/25/35/45),
+  method whitelist, frontier/gds/leaf flag cluster dropped. Needles PASS
+  @21.7k/100.9k — dflash#172 rollback bug[27] does not reproduce here. k≥10
+  crash risk[28] — stay ≤7. Original claim below for reference:
   At k=3 it beats native MTP on every task: τ 2.50→2.83 MT-Bench, 2.52→2.94
   HumanEval, 3.08→3.26 GSM8K; **+13–24% tok/s at c=1**. The #41190 hybrid
   acceptance collapse was a drafter-porting artifact, since fixed[33]; healthy

@@ -185,6 +185,36 @@ the owner's multilingual traffic. Three fork-drift kernel fixes were needed
 (Humming fp8 import gap → forced Triton kernel; fp4-marlin 19-arg call site;
 marlin workspace allocation) — documented in PROVENANCE P-11.
 
+## Gain 6 — DFlash2 block drafter, opt-in structured mode (counting 114.0, code 99.9)
+
+`incoai/Qwen3.8-Flash-Next-DFlash2`[25] — a 0.6B block-diffusion drafter trained
+for THIS EXACT target (5 layers, hidden 2560, 2-tap dynamic conv + rank-256
+path selector, target features = completed outputs of layers [5,15,25,35,45]
+averaged over the 4 hyper-connection streams). Block drafting proposes k tokens
+in ONE forward instead of k autoregressive steps[32]. The fork already shipped
+the dflash2 speculator + model class; what was missing (ported 2026-11-19/20,
+P-12): (1) target-feature capture in the Qwen4Exp forward (EagleModelMixin +
+SupportsEagle3 + HC-stream-mean capture, semantics from incoai's SGLang capture
+patch — delayed HC combine materialized at capture layers, the same equivalence
+the deepstack branch uses); (2) the model-config method whitelist relaxed to
+allow `dflash`; (3) frontier-checkpoint flags dropped for this mode (the frontier
+manager rejects the drafter's SlidingWindowManager KV group; gds eviction +
+leaf flags depend on frontier — all four dropped together). GDN-state rollback
+without frontier verified lossless: needles PASS @21,704 and @100,904 tokens
+(the dflash#172 HF-loop rollback bug[27] does not reproduce in this fork's
+verify path). k sweep (warm): k=3 counting 67.6 → k=6 102.6 → **k=7 114.0**
+(acceptance 7.94/8 = 99.3% on counting; block 8 = checkpoint max; k≥10 crashes
+with prefix upstream[28] — stay ≤7). Code k=7: **99.9** (acc 6.85/8).
+**Why it wins structured:** one block forward (~20 ms) replaces 6-7 sequential
+MTP draft steps; acceptance holds near-ceiling on deterministic text.
+**Why it loses prose/reason/conc4 (−15..−24% vs MTP mode):** the block commits
+to full depth even when acceptance is low — no confidence early-stop — so
+low-acceptance traffic pays for wasted drafts. Kept as an OPT-IN mode
+(`recipe/serve-flashstates-dflash.sh`); MTP mode stays the boot default for
+balanced/multilingual traffic. First vLLM serving of this checkpoint on GB10
+(upstream quickstart is SGLang on GB300; their block-4 limit was SGLang's QSA,
+not the checkpoint — our fork runs block 8).
+
 ## Enablers — bring-up surgery (0 direct tok/s, but nothing runs without them)
 
 All **original work** (ported where noted from the prod iter6d reference image),
@@ -260,3 +290,7 @@ draft-head levers act on.
 [16] https://github.com/vllm-project/vllm/pull/59740 — vLLM #59740 FR-Spec context-aware sparse draft head
 [20] https://github.com/vllm-project/vllm/pull/59973 — vLLM #59973 NVFP4 draft lm_head
 [24] https://github.com/vllm-project/vllm/issues/67220 — vLLM #67220 context-aware sparse head MEASURED on Qwen3.8-Flash-Next+MTP on DGX Spark
+[25] https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2 — incoai DFlash2 trained drafter for Qwen3.8-Flash-Next (exact target)
+[27] https://github.com/z-lab/dflash/issues/172 — dflash #172 GDN recurrent-state rollback not lossless in HF loop
+[28] https://github.com/vllm-project/vllm/issues/42084 — vLLM #42084 DFlash Spark crash k>=10 + prefix
+[32] https://arxiv.org/abs/2602.06036 — DFlash paper (parallel block drafting)
