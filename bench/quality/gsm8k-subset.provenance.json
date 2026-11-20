@@ -1,0 +1,6 @@
+{
+ "source": "openai/gsm8k test split via HF datasets-server",
+ "selection": "first 100 rows (offset=0, length=100), fetched 2026-11-20",
+ "note": "original recipe gsm8k-subset.jsonl not present on box or clone; reseeded deterministically; both A/B arms score this identical subset",
+ "n": 100
+}
